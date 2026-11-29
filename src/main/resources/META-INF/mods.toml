@@ -25,10 +25,3 @@ mandatory = true
 versionRange = "${minecraft}"
 ordering = "NONE"
 side = "BOTH"
-
-[[dependencies.${id}]]
-modId = "fzzy_config"
-mandatory = true
-versionRange = "[0.7.0,)"
-ordering = "AFTER"
-side = "BOTH"

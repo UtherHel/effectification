@@ -21,17 +21,6 @@ val requiredJava: JavaVersion = when {
 val compatibleVersions: List<String> = sc.properties.rawOrNull("mod", "mc_releases")
     ?.asList().orEmpty().map { it.toString() }
 
-repositories {
-    mavenCentral() // Kotlin stdlib for the Fzzy Config API
-}
-
-dependencies {
-    compileOnly("me.fzzyhmstrs:fzzy_config:${sc.properties["deps.fzzy_config"]}")
-    compileOnly("org.jetbrains.kotlin:kotlin-stdlib:${sc.properties["deps.kotlin"]}")
-    // Fzzy Config 0.5.9 (1.20.4 - 1.20.6): MappingEntryHandler overrides ValidatedAny.deserialize(TomlElement, ...)
-    if (sc.properties["deps.fzzy_config"].toString().startsWith("0.5.")) compileOnly("net.peanuuutz.tomlkt:tomlkt-jvm:0.3.7")
-}
-
 neoForge {
     version = sc.properties["deps.neo_loader"]
 
@@ -90,7 +79,6 @@ tasks {
             register("minecraft", "mod.mc_compat")
             register("loader", "mod.loader_compat")
             register("fml", "mod.fml_compat")
-            register("fzzy", "mod.fzzy_neoforge")
         }
 
         filesMatching("META-INF/neoforge.mods.toml") { expand(props) }
@@ -143,7 +131,6 @@ publishMods {
         projectId = sc.properties["publish.modrinth_id"]
         accessToken = modrinthToken
         minecraftVersions.addAll(compatibleVersions)
-        requires("fzzy-config")
     }
 
     if (publishCf) curseforge {
@@ -152,7 +139,6 @@ publishMods {
         minecraftVersions.addAll(compatibleVersions)
         client = true
         server = true
-        requires("fzzy-config")
     }
 
     if (publishRelease) github {

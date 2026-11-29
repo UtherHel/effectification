@@ -1,30 +1,32 @@
 package dev.utherhel.effectification.config;
 
-import dev.utherhel.effectification.Effectification;
-import me.fzzyhmstrs.fzzy_config.util.EnumTranslatable;
-import org.jetbrains.annotations.NotNull;
+import java.util.Locale;
 
-public enum LogLevel implements EnumTranslatable {
+public enum LogLevel {
     NONE,
     ERRORS,
     WARNINGS,
     ALL;
-    
-    @NotNull
-    @Override
-    public String prefix() {
-        return Effectification.MOD_ID + ".config.logLevel";
-    }
-    
+
     public boolean shouldLogError() {
         return this != NONE;
     }
-    
+
     public boolean shouldLogWarning() {
         return this == WARNINGS || this == ALL;
     }
-    
+
     public boolean shouldLogInfo() {
         return this == ALL;
+    }
+
+    /** The level named by {@code value} (case does not matter), or null when it is none of them. */
+    public static LogLevel parse(String value) {
+        if (value == null) return null;
+        try {
+            return valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 }

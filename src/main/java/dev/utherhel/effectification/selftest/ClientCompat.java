@@ -34,6 +34,14 @@ final class ClientCompat {
 //?}
     }
 
+    static void setScreen(Minecraft mc, Screen screen) {
+//? if >=26.2 {
+/*        mc.gui.setScreen(screen);
+*///?} else {
+        mc.setScreen(screen);
+//?}
+    }
+
     static boolean onTitleScreen(Minecraft mc) {
         return screen(mc) instanceof TitleScreen && overlay(mc) == null;
     }

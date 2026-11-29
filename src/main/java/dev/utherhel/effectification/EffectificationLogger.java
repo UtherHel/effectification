@@ -6,30 +6,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-
-public class EffectificationLogger {
+public final class EffectificationLogger {
     private static final Logger LOGGER = LoggerFactory.getLogger("Effectification");
 
     /** Keys of the warnings already logged by {@link #warnOnce}; cleared when the mappings are reloaded. */
     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
-    
+
     private EffectificationLogger() {
     }
-    
+
     private static LogLevel getLogLevel() {
-        try {
-            return Effectification.getConfig().debug.logLevel;
-        } catch (Exception e) {
-            return LogLevel.WARNINGS;
-        }
+        return Effectification.getLogLevel();
     }
-    
+
     public static void info(String message) {
         if (getLogLevel().shouldLogInfo()) {
             LOGGER.info(message);
         }
     }
-    
+
     public static void warn(String message) {
         if (getLogLevel().shouldLogWarning()) {
             LOGGER.warn(message);
@@ -56,13 +51,13 @@ public class EffectificationLogger {
     static void resetWarnOnce() {
         WARNED.clear();
     }
-    
+
     public static void error(String message) {
         if (getLogLevel().shouldLogError()) {
             LOGGER.error(message);
         }
     }
-    
+
     public static void error(String message, Throwable throwable) {
         if (getLogLevel().shouldLogError()) {
             LOGGER.error(message, throwable);

@@ -58,13 +58,8 @@ dependencies {
 
     // Use `mod{dependency type}` even on 26.1+ - loom-back-compat converts them
     modImplementation("net.fabricmc:fabric-loader:${sc.properties["deps.fabric_loader"]}")
-    // Mixins use Fabric API interface injections (FabricMobEffect, AttachmentTarget, FabricRegistry);
-    // on 26.x Fzzy Config exposes Fabric API only at runtime, so it is declared explicitly
+    // Networking and the data pack reload listener
     modImplementation("net.fabricmc.fabric-api:fabric-api:${sc.properties["deps.fabric_api"]}")
-    // Brings Fabric API and Fabric Language Kotlin transitively, so dev runs work
-    modImplementation("me.fzzyhmstrs:fzzy_config:${sc.properties["deps.fzzy_config"]}")
-    // Fzzy Config 0.5.9 (1.20.4 - 1.20.6): MappingEntryHandler overrides ValidatedAny.deserialize(TomlElement, ...)
-    if (sc.properties["deps.fzzy_config"].toString().startsWith("0.5.")) compileOnly("net.peanuuutz.tomlkt:tomlkt-jvm:0.3.7")
 }
 
 java {
@@ -97,7 +92,6 @@ tasks {
             register("version", "mod.version")
             register("minecraft", "mod.mc_compat")
             register("loader", "mod.loader_compat")
-            register("fzzy", "mod.fzzy_fabric")
             put("java", requiredJava.majorVersion)
         }
         inputs.property("java", requiredJava.majorVersion)
@@ -141,7 +135,7 @@ publishMods {
         projectId = sc.properties["publish.modrinth_id"]
         accessToken = modrinthToken
         minecraftVersions.addAll(compatibleVersions)
-        requires("fabric-api", "fzzy-config")
+        requires("fabric-api")
     }
 
     if (publishCf) curseforge {
@@ -150,7 +144,7 @@ publishMods {
         minecraftVersions.addAll(compatibleVersions)
         client = true
         server = true
-        requires("fabric-api", "fzzy-config")
+        requires("fabric-api")
     }
 
     if (publishRelease) github {

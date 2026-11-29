@@ -28,10 +28,3 @@ type = "required"
 versionRange = "${minecraft}"
 ordering = "NONE"
 side = "BOTH"
-
-[[dependencies.${id}]]
-modId = "fzzy_config"
-type = "required"
-versionRange = "${fzzy}"
-ordering = "AFTER"
-side = "BOTH"
