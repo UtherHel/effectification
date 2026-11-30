@@ -12,12 +12,14 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 
 /**
- * Server scenes of Effectification, on the mappings of the test config (dev/modtest.toml, files_server):
+ * Server scenes of Effectification, on the test mappings (dev/modtest.toml, files_server): static ones in
+ * config/effectification/static_mappings.json, the others in a world data pack, night_vision in
+ * config/effectification/mappings/global.json and dolphins_grace in a 2.0 effectification.toml that is converted:
  *
  * <pre>
  * static   modtest:ghost_effect   -> glowing           a registry alias for an id no mod registers
  *          bad_omen               -> glowing           a registered source: converted at runtime
- * dynamic  poison                 -> wither            amplifier x2
+ * pack     poison                 -> wither            amplifier x2
  *          fire_resistance        -> water_breathing   onlyVisualChange
  *          hunger                 -> weakness          unidirectional
  *          luck                   -> luck              extraApplyEffectTick poison
@@ -25,7 +27,8 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
  *          slow_fall*             -> levitation        wildcard
  *          blind* !blindness      -> darkness          wildcard whose only match is excluded
  *          invisibility           -> water_breathing   extraApplyEffectTick poison (the target differs)
- *          night_vision           -> conduit_power     amplifier x3 (the mp player scene)
+ * global   night_vision           -> conduit_power     amplifier x3 (the mp player scene)
+ * toml     dolphins_grace         -> speed             converted to config/effectification/mappings/converted.json
  * </pre>
  *
  * Every effect goes on its own pig (NoAI, 100 health: wither and poison ticks never kill it).
@@ -56,9 +59,40 @@ final class Scenarios {
                 EffectMappingEntry m = u.getMapping("minecraft:poison");
                 return m != null && "minecraft:wither".equals(m.getTargetEffect()) ? null
                     : "the test config's minecraft:poison -> minecraft:wither mapping is not loaded (got " + m + ")";
+            }).check("mapping_from_data_pack", srv -> {
+                EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:poison");
+                return m != null && m.getOrigin().startsWith("data/modtest/effectification/mappings/") ? null
+                    : "minecraft:poison should come from the test data pack, not " + (m == null ? null : m.getOrigin());
             }).check("static_mapping_loaded", srv ->
                 Effectification.getEffectUnifier().getStaticMappings().containsKey("modtest:ghost_effect") ? null
-                    : "static mappings: " + Effectification.getEffectUnifier().getStaticMappings().keySet());
+                    : "static mappings: " + Effectification.getEffectUnifier().getStaticMappings().keySet())
+                .check("global_mapping_loaded", srv -> {
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:night_vision");
+                    return m != null && m.getOrigin().startsWith("config/effectification/mappings/global.json") ? null
+                        : "config/effectification/mappings/global.json was not read: " + (m == null ? null : m.getOrigin());
+                })
+                .check("defaults_loaded", srv -> {
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("relics:stun");
+                    return m != null && m.getOrigin().startsWith("data/effectification/effectification/mappings/defaults.json")
+                        ? null : "the built-in defaults.json did not load (relics:stun -> " + m + ")";
+                })
+                .check("legacy_toml_converted", srv -> {
+                    java.nio.file.Path dir = Effectification.configDir();
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:dolphins_grace");
+                    if (m == null || !m.getOrigin().contains("converted.json")) {
+                        return "the 2.0 mapping dolphins_grace -> speed was not converted: " + m;
+                    }
+                    if (!java.nio.file.Files.exists(dir.resolve("effectification.toml.old"))) {
+                        return "effectification.toml was not renamed to effectification.toml.old";
+                    }
+                    try {
+                        String converted = java.nio.file.Files.readString(dir.resolve("mappings/converted.json"));
+                        return converted.contains("relics:stun") ? "an old built-in mapping was copied into converted.json"
+                            : null;
+                    } catch (java.io.IOException e) {
+                        return "cannot read converted.json: " + e;
+                    }
+                });
         }
         if (s.scene("effects")) {
             s.run(srv -> {
@@ -150,12 +184,34 @@ final class Scenarios {
                 })
                 .run(srv -> Probe.cmd(srv, "kill @e[type=!minecraft:player]"));
         }
+        if (s.scene("file_names")) {
+            s.check("editor_ids_stay_in_the_pack", srv -> {
+                for (String bad : new String[] {"../x.json", "./x.json", "a/../x.json", "ns./x.json", "a/b/x.json", "../../x"}) {
+                    if (dev.utherhel.effectification.gui.MappingFileNames.toValidId(bad) != null) return "accepted " + bad;
+                }
+                String ok = dev.utherhel.effectification.gui.MappingFileNames.toValidId("my.pack/my_file.json");
+                return "my.pack/my_file.json".equals(ok) ? null : "refused my.pack/my_file.json: " + ok;
+            });
+        }
+        if (s.scene("reload")) {
+            long[] before = {0};
+            s.run(srv -> {
+                before[0] = Effectification.getEffectUnifierVersion();
+                Probe.cmd(srv, "reload");
+            })
+                .eventually("mappings_after_reload", 20 * 30, srv -> {
+                    if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:poison");
+                    return m != null ? null : "minecraft:poison lost its mapping on /reload";
+                });
+        }
     }
 
     static void player(Script<MinecraftServer> s) {
         if (s.scene("player")) {
             s.run(srv -> {
                 ServerPlayer p = SelfTest.player(srv);
+                Probe.cmd(srv, "op " + p.getScoreboardName()); // the client scene opens the editor
                 p.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 5 * MINUTE, 1));
                 p.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 5 * MINUTE, 0));
             }).waitTicks(10)

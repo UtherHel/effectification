@@ -1,7 +1,6 @@
 package dev.utherhel.effectification;
 
 import dev.utherhel.effectification.config.EffectMappingEntry;
-import dev.utherhel.effectification.config.EffectificationConfig;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,7 +17,7 @@ public class EffectUnifier {
     private final List<EffectMappingEntry> dynamicWildcardMappings;
     
     private final Map<String, EffectMappingEntry> wildcardMatchCache;
-    private static final EffectMappingEntry NO_MAPPING = new EffectMappingEntry("", "", 1.0, false, false, "", "");
+    private static final EffectMappingEntry NO_MAPPING = new EffectMappingEntry("", "");
     
     private final List<String> discardPatterns;
     private final Map<String, Boolean> discardCache;
@@ -29,7 +28,7 @@ public class EffectUnifier {
     /** Stored effect id -> the mappings whose extraApplyEffectTick runs while it is active. */
     private final Map<String, List<EffectMappingEntry>> extraTickCache;
 
-    public EffectUnifier(EffectificationConfig config) {
+    public EffectUnifier(List<EffectMappingEntry> statics, List<EffectMappingEntry> dynamics) {
         this.staticSourceToMapping = new HashMap<>();
         this.staticWildcardMappings = new ArrayList<>();
         this.dynamicSourceToMapping = new HashMap<>();
@@ -42,7 +41,7 @@ public class EffectUnifier {
         this.allMappings = new ArrayList<>();
         this.extraTickCache = new ConcurrentHashMap<>();
 
-        for (EffectMappingEntry mapping : config.getStaticMappings()) {
+        for (EffectMappingEntry mapping : statics) {
             if (mapping.isWildcard()) {
                 staticWildcardMappings.add(mapping);
             } else {
@@ -52,7 +51,7 @@ public class EffectUnifier {
             allMappings.add(mapping);
         }
         
-        for (EffectMappingEntry mapping : config.getDynamicMappings()) {
+        for (EffectMappingEntry mapping : dynamics) {
             if (mapping.isWildcard()) {
                 dynamicWildcardMappings.add(mapping);
             } else {
@@ -62,8 +61,7 @@ public class EffectUnifier {
             allMappings.add(mapping);
         }
         
-        EffectificationLogger.info("Loaded " + config.getStaticMappings().size() + " static mappings");
-        EffectificationLogger.info("Loaded " + config.getDynamicMappings().size() + " dynamic mappings");
+        EffectificationLogger.info("Loaded " + statics.size() + " static and " + dynamics.size() + " other mappings");
     }
     
     private void addDiscardPatterns(EffectMappingEntry mapping) {

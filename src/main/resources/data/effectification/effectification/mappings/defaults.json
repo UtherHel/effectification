@@ -1,0 +1,111 @@
+{
+  "mappings": [
+    {
+      "_comment": "Bleeding of every mod becomes one Bleeding; the immunities and resistances stay as they are",
+      "source": "*:bleeding*",
+      "exclude": [
+        "*:bleeding*_immunity",
+        "*:bleeding*_resistance"
+      ],
+      "targets": [
+        "majruszsdifficulty:bleeding",
+        "attributeslib:bleeding",
+        "apothic_attributes:bleeding",
+        "valoria:bleeding"
+      ]
+    },
+    {
+      "source": "*:stun*",
+      "exclude": [
+        "*:stun*_resistance",
+        "*:stun*_immunity"
+      ],
+      "targets": [
+        "relics:stun",
+        "alexscaves:stunned",
+        "goety:stunned"
+      ]
+    },
+    {
+      "source": "*:froz*",
+      "exclude": [
+        "*:froz*_resistance",
+        "*:froz*_immunity"
+      ],
+      "targets": [
+        "mowziesmobs:frozen",
+        "more_rpg_classes:frozen_solid",
+        "mrpg_lib:frozen_solid"
+      ]
+    },
+    {
+      "sources": [
+        "more_rpg_classes:frosted",
+        "mrpg_lib:frosted"
+      ],
+      "targets": [
+        "mowziesmobs:frozen",
+        "more_rpg_classes:frozen_solid",
+        "mrpg_lib:frozen_solid"
+      ]
+    },
+    {
+      "source": "*:chill*",
+      "exclude": [
+        "*:chill*_resistance",
+        "*:chill*_immunity",
+        "goety:chill_hide"
+      ],
+      "targets": [
+        "irons_spellbooks:chilled"
+      ]
+    },
+    {
+      "source": "*:immolat*",
+      "exclude": [
+        "*:immolat*_resistance",
+        "*:immolat*_immunity"
+      ],
+      "targets": [
+        "irons_spellbooks:immolate"
+      ]
+    },
+    {
+      "source": "*:confusion*",
+      "exclude": [
+        "*:confusion*_resistance",
+        "*:confusion*_immunity"
+      ],
+      "targets": [
+        "relics:confusion"
+      ]
+    },
+    {
+      "source": "*:knowledge*",
+      "exclude": [
+        "*:knowledge*_resistance",
+        "*:knowledge*_immunity"
+      ],
+      "targets": [
+        "attributeslib:knowledge",
+        "apothic_attributes:knowledge"
+      ]
+    },
+    {
+      "source": "*:sapped*",
+      "exclude": [
+        "*:sapped*_resistance",
+        "*:sapped*_immunity"
+      ],
+      "targets": [
+        "goety:sapped"
+      ]
+    },
+    {
+      "source": "netherdepthsupgrade:lava_vision",
+      "targets": [
+        "alexsmobs:lava_vision"
+      ]
+    }
+  ]
+}

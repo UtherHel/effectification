@@ -20,16 +20,8 @@ val requiredJava: JavaVersion = when {
 val compatibleVersions: List<String> = sc.properties.rawOrNull("mod", "mc_releases")
     ?.asList().orEmpty().map { it.toString() }
 
-repositories {
-    mavenCentral() // Kotlin stdlib for the Fzzy Config API
-}
-
 dependencies {
     annotationProcessor("org.spongepowered:mixin:${sc.properties["deps.mixin"]}:processor")
-
-    // Fzzy Config for Forge is built against SRG names; mod* configurations remap it
-    modCompileOnly("me.fzzyhmstrs:fzzy_config:${sc.properties["deps.fzzy_config"]}")
-    compileOnly("org.jetbrains.kotlin:kotlin-stdlib:${sc.properties["deps.kotlin"]}")
 }
 
 legacyForge {
@@ -153,7 +145,6 @@ publishMods {
         projectId = sc.properties["publish.modrinth_id"]
         accessToken = modrinthToken
         minecraftVersions.addAll(compatibleVersions)
-        requires("fzzy-config")
     }
 
     if (publishCf) curseforge {
@@ -162,7 +153,6 @@ publishMods {
         minecraftVersions.addAll(compatibleVersions)
         client = true
         server = true
-        requires("fzzy-config")
     }
 
     if (publishRelease) github {

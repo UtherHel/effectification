@@ -1,29 +1,72 @@
 package dev.utherhel.effectification.forge;
 
+//? if forge || (neoforge && <1.20.5) {
+/*import dev.utherhel.effectification.Effectification;
+import dev.utherhel.effectification.data.MappingLoader;
+import dev.utherhel.effectification.forge.gui.EffectificationPayloadHandler;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 //? if forge {
-/*import dev.utherhel.effectification.EffectUnifier;
-import dev.utherhel.effectification.Effectification;
+/^import dev.utherhel.effectification.EffectUnifier;
 import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.AddReloadListenerEvent;
+import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.ForgeRegistry;
 import net.minecraftforge.registries.RegistryManager;
+^///?} else {
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.AddReloadListenerEvent;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
+//?}
 
+/^^ Forge 1.20.1 and NeoForge 20.4, which share Forge's networking API (NeoForge through forge/network). ^/
 @Mod(Effectification.MOD_ID)
 public final class EffectificationForge {
-    public EffectificationForge() {
+    //? if forge {
+    /^public EffectificationForge() {
+    ^///?} else {
+    public EffectificationForge(IEventBus modBus) {
+    //?}
         Effectification.init();
-        // Forge's registry wrapper replaces MappedRegistry.freeze, so RegistryMixin never sees the effect registry
+
+        // data/<namespace>/effectification/mappings/*.json, on server start and /reload
+        //? if forge {
+        /^MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) ->
+        ^///?} else {
+        NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent event) ->
+        //?}
+            event.addListener((ResourceManagerReloadListener) MappingLoader::load));
+
+        // the server's mappings to a player who joins (a reload reaches everyone through MappingSync.broadcaster)
+        //? if forge {
+        /^MinecraftForge.EVENT_BUS.addListener((OnDatapackSyncEvent event) ->
+        ^///?} else {
+        NeoForge.EVENT_BUS.addListener((OnDatapackSyncEvent event) ->
+        //?}
+            EffectificationPayloadHandler.onDatapackSync(event.getPlayerList().getServer(), event.getPlayer()));
+
+        EffectificationPayloadHandler.register();
+        //? if forge {
+        /^// Forge's registry wrapper replaces MappedRegistry.freeze, so RegistryMixin never sees the effect registry
         // here: the static aliases and the mapping check run once every mod has registered its effects
         FMLJavaModLoadingContext.get().getModEventBus().addListener(EffectificationForge::onCommonSetup);
+        ^///?} else {
+        // NeoForge 20.4 registers payloads in an event on the mod bus
+        modBus.addListener(EffectificationPayloadHandler.CHANNEL::register);
+        //?}
     }
 
-    private static void onCommonSetup(FMLCommonSetupEvent event) {
+    //? if forge {
+    /^private static void onCommonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             injectStaticAliases();
             Effectification.onEffectRegistryReady();
@@ -40,9 +83,7 @@ public final class EffectificationForge {
         }
         int injected = 0;
         for (EffectMappingEntry mapping : unifier.getStaticMappings().values()) {
-            String id = mapping.getSourceEffect().trim();
-            int bang = id.indexOf('!');
-            if (bang >= 0) id = id.substring(0, bang).trim();
+            String id = mapping.getMainPattern();
             if (mapping.isOnlyVisualChange() || id.contains("*")) {
                 continue;
             }
@@ -68,5 +109,6 @@ public final class EffectificationForge {
             EffectificationLogger.info("[Registry] Injected " + injected + " effect aliases into Forge's registry");
         }
     }
+    ^///?}
 }
 *///?}

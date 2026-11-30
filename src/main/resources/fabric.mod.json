@@ -20,7 +20,6 @@
     "fabricloader": "${loader}",
     "minecraft": "${minecraft}",
     "java": ">=${java}",
-    "fabric-api": "*",
-    "fzzy_config": "${fzzy}"
+    "fabric-api": "*"
   }
 }
