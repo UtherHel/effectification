@@ -519,6 +519,7 @@ import dev.utherhel.effectification.network.SyncMappingsPayload;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.S2CPlayChannelEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.FriendlyByteBuf;
@@ -596,8 +597,15 @@ public final class EffectificationFabricPayloadHandler {
 
     // The server's mappings to a player once the client registers the channel, and to all after a reload
     private static void registerSync() {
+        // Channels the client announced during login are known when it joins; later ones arrive through REGISTER
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            currentServer = server;
+            sendSync(handler.player, MappingSync.payload());
+        });
         S2CPlayChannelEvents.REGISTER.register((handler, sender, server, channels) -> {
-            if (channels.contains(SyncMappingsPayload.ID)) {
+            // The login-time channels fire REGISTER while the connection is still being set up, before the player is
+            // in the list and before canSend works (it throws then); JOIN sends to those players
+            if (channels.contains(SyncMappingsPayload.ID) && server.getPlayerList().getPlayers().contains(handler.player)) {
                 currentServer = server;
                 sendSync(handler.player, MappingSync.payload());
             }
