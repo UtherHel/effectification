@@ -67,6 +67,12 @@ When two mappings name the same effect, the later one wins: first the built-in f
 <!-- More from UtherHel: promo cards of other mods go here, two per row, as in the other pages. -->
 <!-- promo:end -->
 
+![Support](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-support.webp)
+
+Want your own server to play on with friends? BisectHosting runs Minecraft servers, and renting one through my link supports my mods: I get a small commission.
+
+[![BisectHosting: recommended by UtherHel](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/bisecthosting-banner.webp)](https://url-shortener.curseforge.com/E6jmh)
+
 ![License](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-license.webp)
 
 MIT License: free to use, modify, share and include in modpacks, as long as the copyright notice stays with it. See [LICENSE](https://github.com/UtherHel/effectification/blob/main/LICENSE).
