@@ -1,9 +1,9 @@
 ![Effectification](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/banner.webp)
 
 <p align="center">
-<a href="https://www.curseforge.com/minecraft/mc-mods/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/button-curseforge.webp" alt="CurseForge" height="40"></a>
-<a href="https://modrinth.com/mod/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/button-modrinth.webp" alt="Modrinth" height="40"></a>
-<a href="https://github.com/UtherHel/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/button-github.webp" alt="GitHub" height="40"></a>
+<a href="https://www.curseforge.com/minecraft/mc-mods/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/curseforge.webp" alt="CurseForge" height="40"></a>
+<a href="https://modrinth.com/mod/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/modrinth.webp" alt="Modrinth" height="40"></a>
+<a href="https://github.com/UtherHel/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/github.webp" alt="GitHub" height="40"></a>
 </p>
 
 **Bleeding is bleeding.** Three mods add Bleeding, two add Stun, and each checks only its own: an immunity from one does nothing against another, and two of them stack on the same target. Effectification turns an effect of one mod into the matching effect of another, so every mod sees one and the same effect.
@@ -69,9 +69,9 @@ When two mappings name the same effect, the later one wins: first the built-in f
 
 ![Support](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-support.webp)
 
-Want your own server to play on with friends? BisectHosting runs Minecraft servers, and renting one through my link supports my mods: I get a small commission.
+Want your own server to play on with friends? BisectHosting gives you 25% off your first purchase through my link, and I get a small commission.
 
-[![BisectHosting: recommended by UtherHel](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/bisecthosting-banner.webp)](https://url-shortener.curseforge.com/E6jmh)
+[![BisectHosting: 25% off your first purchase](https://raw.githubusercontent.com/UtherHel/assets/main/hosting/bisecthosting.gif)](https://url-shortener.curseforge.com/E6jmh)
 
 ![License](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-license.webp)
 
