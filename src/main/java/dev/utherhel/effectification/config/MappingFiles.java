@@ -72,8 +72,10 @@ public final class MappingFiles {
             }
             try {
                 parseMapping(element.getAsJsonObject(), where, problems, warnings, out);
+            } catch (WrongType e) {
+                problems.accept(where + ": " + e.getMessage() + ": skipped");
             } catch (RuntimeException e) {
-                problems.accept(where + " could not be read (" + e.getMessage() + "): skipped");
+                problems.accept(where + " could not be read: skipped");
             }
         }
         return out;
@@ -83,38 +85,49 @@ public final class MappingFiles {
                                      Consumer<String> warnings, List<EffectMappingEntry> out) {
         for (String key : obj.keySet()) {
             if (!FIELDS.contains(key)) {
-                warnings.accept("Unknown field '" + key + "' in " + where + " (ignored)" + suggest(key));
+                warnings.accept(where + ": unknown field \"" + key + "\" is ignored" + suggest(key));
             }
         }
         List<String> sources = strings(obj, "sources", false);
         sources.addAll(strings(obj, "source", false));
         if (sources.isEmpty()) {
-            problems.accept(where + " has no \"source\": skipped");
+            problems.accept(where + " has no \"source\" or \"sources\": skipped");
             return;
         }
         List<String> targets = strings(obj, "targets", true);
         targets.addAll(strings(obj, "target", true));
         if (targets.isEmpty()) {
-            problems.accept(where + " (" + sources.get(0) + ") has no \"targets\": skipped");
+            problems.accept(where + " (" + sources.get(0) + ") has no \"target\" or \"targets\": skipped");
             return;
         }
         double multiplier = 1.0;
         JsonElement m = obj.get("amplifierMultiplier");
         if (m != null && !m.isJsonNull()) {
-            multiplier = m.getAsDouble();
+            Double number = number(m);
+            if (number == null) {
+                problems.accept(where + " (" + sources.get(0) + "): amplifierMultiplier must be a number, not "
+                    + shown(m) + ": skipped");
+                return;
+            }
+            multiplier = number;
         }
         if (!Double.isFinite(multiplier) || multiplier < 0) {
             problems.accept(where + " (" + sources.get(0) + "): amplifierMultiplier must be 0 or more, not "
-                + m + ": skipped");
+                + shown(m) + ": skipped");
             return;
         }
         String mode = "bidirectional";
         JsonElement modeElement = obj.get("mode");
         if (modeElement != null && !modeElement.isJsonNull()) {
+            if (!modeElement.isJsonPrimitive() || !modeElement.getAsJsonPrimitive().isString()) {
+                problems.accept(where + " (" + sources.get(0) + "): \"mode\" must be text, one of "
+                    + String.join(", ", MODES) + ", not " + shown(modeElement) + ": skipped");
+                return;
+            }
             mode = canonicalMode(modeElement.getAsString());
             if (mode == null) {
-                problems.accept(where + " (" + sources.get(0) + "): unknown mode '" + modeElement.getAsString()
-                    + "'; use one of " + String.join(", ", MODES) + ": skipped");
+                problems.accept(where + " (" + sources.get(0) + "): unknown mode \"" + modeElement.getAsString()
+                    + "\"; use one of " + String.join(", ", MODES) + ": skipped");
                 return;
             }
         }
@@ -139,12 +152,49 @@ public final class MappingFiles {
         }
         if (e.isJsonArray()) {
             for (JsonElement item : e.getAsJsonArray()) {
+                if (item.isJsonNull()) continue;
+                if (!isText(item)) {
+                    throw new WrongType("\"" + key + "\" must be effect IDs (text), not " + shown(item));
+                }
                 add(out, item.getAsString(), commas);
             }
-        } else {
+        } else if (isText(e)) {
             add(out, e.getAsString(), commas);
+        } else {
+            throw new WrongType("\"" + key + "\" must be an effect ID (text) or a list of them, not " + shown(e));
         }
         return out;
+    }
+
+    /** A field of the wrong JSON type: the message says which field and what it holds, in words. */
+    private static final class WrongType extends RuntimeException {
+        WrongType(String message) {
+            super(message);
+        }
+    }
+
+    /** Text or a number (an ID written without quotes is not possible, but "1" and 1 read the same). */
+    private static boolean isText(JsonElement e) {
+        return e.isJsonPrimitive() && !e.getAsJsonPrimitive().isBoolean();
+    }
+
+    /** A number, or text that holds one; null otherwise. */
+    private static Double number(JsonElement e) {
+        if (!e.isJsonPrimitive() || e.getAsJsonPrimitive().isBoolean()) return null;
+        try {
+            return e.getAsDouble();
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** A JSON value as a person reads it: "abc" for text, a list, an object, or the number / true / false itself. */
+    static String shown(JsonElement e) {
+        if (e == null || e.isJsonNull()) return "empty";
+        if (e.isJsonArray()) return "a list";
+        if (e.isJsonObject()) return "an object {...}";
+        if (e.getAsJsonPrimitive().isString()) return "\"" + e.getAsString() + "\"";
+        return e.getAsString();
     }
 
     private static void add(List<String> out, String value, boolean commas) {
@@ -181,7 +231,7 @@ public final class MappingFiles {
                 best = option;
             }
         }
-        return best == null ? "" : ", did you mean '" + best + "'?";
+        return best == null ? "" : "; did you mean \"" + best + "\"?";
     }
 
     private static int distance(String a, String b) {

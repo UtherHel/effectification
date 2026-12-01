@@ -42,12 +42,12 @@ public abstract class RegistryMixin<T> {
         EffectUnifier unifier = Effectification.getEffectUnifier();
         if (unifier == null) {
             // NeoForge freezes the registries once before any mod is set up; the aliases go in at the next freeze
-            EffectificationLogger.info("[Registry] The effect registry froze before the mod was set up; aliases follow at the next freeze");
-            return;
+            return; // NeoForge: the static mappings go in at the next freeze
         }
         
-        int[] counts = processAllMappings(unifier);
-        logResults(counts[0], counts[1]);
+        boolean first = !Effectification.isEffectRegistryReady();
+        int[] counts = processAllMappings(unifier, first);
+        if (first) logResults(counts[0]); // NeoForge freezes the registry several times
         Effectification.onEffectRegistryReady();
     }
     
@@ -59,7 +59,7 @@ public abstract class RegistryMixin<T> {
         //?}
     }
     
-    private int[] processAllMappings(EffectUnifier unifier) {
+    private int[] processAllMappings(EffectUnifier unifier, boolean log) {
         int injected = 0;
         int failed = 0;
         
@@ -71,7 +71,7 @@ public abstract class RegistryMixin<T> {
                 continue;
             }
             
-            int[] result = processSingleMapping(mapping, unifier);
+            int[] result = processSingleMapping(mapping, unifier, log);
             injected += result[0];
             failed += result[1];
         }
@@ -81,7 +81,7 @@ public abstract class RegistryMixin<T> {
                 continue;
             }
             
-            int[] result = processSingleMapping(mapping, unifier);
+            int[] result = processSingleMapping(mapping, unifier, log);
             injected += result[0];
             failed += result[1];
         }
@@ -89,7 +89,7 @@ public abstract class RegistryMixin<T> {
         return new int[]{injected, failed};
     }
     
-    private int[] processSingleMapping(EffectMappingEntry mapping, EffectUnifier unifier) {
+    private int[] processSingleMapping(EffectMappingEntry mapping, EffectUnifier unifier, boolean log) {
         MobEffect targetEffect = mapping.getResolvedTargetEffect();
         if (targetEffect == null) {
             // reported by MappingCheck once the registry is complete (a typo or a mod that is not installed)
@@ -98,7 +98,7 @@ public abstract class RegistryMixin<T> {
         
         String targetId = EffectUtils.getEffectId(targetEffect);
         if (targetId == null) {
-            EffectificationLogger.warn("[Registry] Cannot get ID for target effect: " + targetEffect);
+            if (log) fail(mapping, "the target effect has no Effect ID");
             return new int[]{0, 1};
         }
         
@@ -110,34 +110,41 @@ public abstract class RegistryMixin<T> {
         Holder.Reference<T> targetHolder = byLocation.get(targetResourceLocation);
         
         if (targetHolder == null) {
-            EffectificationLogger.warn("[Registry] Target holder not found for: " + targetId);
+            if (log) fail(mapping, targetId + " is not in the effect registry");
             return new int[]{0, 1};
         }
         
-        return processSourcePattern(mapping.getMainPattern(), targetHolder);
+        return processSourcePattern(mapping, targetHolder, log);
     }
     
-    private int[] processSourcePattern(String sourcePattern, Holder.Reference<T> targetHolder) {
+    private static void fail(EffectMappingEntry mapping, String reason) {
+        EffectificationLogger.warn("Static mapping " + mapping.getOrigin() + ": " + mapping.getMainPattern()
+            + " could not be redirected to " + mapping.getTargetEffect() + ": " + reason);
+    }
+    
+    private int[] processSourcePattern(EffectMappingEntry mapping, Holder.Reference<T> targetHolder, boolean log) {
+        String sourcePattern = mapping.getMainPattern();
         // a wildcard only matches registered effects, and those keep their ids: they are converted at runtime
         if (!sourcePattern.contains("*")) {
             String id = sourcePattern.trim();
             if (EffectUtils.getEffectByName(id) != null) {
                 // a registered effect keeps its id; it is converted at runtime, like a dynamic mapping
-                EffectificationLogger.info("[Registry] " + id + " is a registered effect: it is converted at runtime");
+                if (log) {
+                    EffectificationLogger.info("Static mapping " + mapping.getOrigin() + ": " + id + " is installed, so it"
+                        + " keeps its Effect ID and is converted when it is applied");
+                }
                 return new int[]{0, 0};
             }
-            boolean success = injectSingleAlias(id, targetHolder);
+            boolean success = injectSingleAlias(mapping, id, targetHolder, log);
             return new int[]{success ? 1 : 0, success ? 0 : 1};
         }
         return new int[]{0, 0};
     }
     
-    private void logResults(int injected, int failed) {
+    private void logResults(int injected) {
         if (injected > 0) {
-            EffectificationLogger.info("[Registry] Injected " + injected + " effect aliases before freeze");
-        }
-        if (failed > 0) {
-            EffectificationLogger.warn("[Registry] Failed to inject " + failed + " effect aliases");
+            EffectificationLogger.info("Static mappings: " + injected + " IDs of removed effects now point to their"
+                + " targets");
         }
     }
     
@@ -148,7 +155,8 @@ public abstract class RegistryMixin<T> {
      * the target. The vanilla Registry has no alias API on Fabric and Forge 1.20.1; NeoForge's Registry.addAlias
      * would do the same through its own API but runs at registration, before the mappings are read.
      */
-    private boolean injectSingleAlias(String sourceId, Holder.Reference<T> targetHolder) {
+    private boolean injectSingleAlias(EffectMappingEntry mapping, String sourceId, Holder.Reference<T> targetHolder,
+                                      boolean log) {
         try {
             //? if >=1.21 {
             ResourceLocation sourceResourceLocation = ResourceLocation.parse(sourceId);
@@ -158,6 +166,7 @@ public abstract class RegistryMixin<T> {
             
             Holder.Reference<T> existingHolder = byLocation.get(sourceResourceLocation);
             if (existingHolder != null) {
+                if (existingHolder != targetHolder && log) fail(mapping, sourceId + " already belongs to another effect");
                 return existingHolder == targetHolder;
             }
             
@@ -168,7 +177,9 @@ public abstract class RegistryMixin<T> {
             
             return true;
         } catch (Exception e) {
-            EffectificationLogger.warn("[Registry] Failed to inject alias for: " + sourceId + " - " + e.getMessage());
+            if (log) {
+                fail(mapping, e.getMessage() == null ? "the effect registry refused it" : e.getMessage());
+            }
             return false;
         }
     }

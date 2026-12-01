@@ -41,6 +41,13 @@ public final class EffectificationLogger {
         }
     }
 
+    /** {@link #warnOnce} at INFO: shown only at logLevel ALL. */
+    public static void infoOnce(String key, String message) {
+        if (getLogLevel().shouldLogInfo() && WARNED.add(key)) {
+            LOGGER.info(message);
+        }
+    }
+
     /** The one-line overview of the loaded mappings: shown at every level except NONE. */
     public static void summary(String message) {
         if (getLogLevel().shouldLogError()) {

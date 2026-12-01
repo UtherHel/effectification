@@ -63,14 +63,14 @@ public final class EffectificationConfig {
             }
             LogLevel parsed = LogLevel.parse(level.getAsString());
             if (parsed == null) {
-                EffectificationLogger.warn("Unknown logLevel '" + level.getAsString() + "' in " + file
-                    + " (use NONE, ERRORS, WARNINGS or ALL), using WARNINGS");
+                EffectificationLogger.warn("config/effectification/" + SETTINGS_FILE + ": unknown logLevel \""
+                    + level.getAsString() + "\"; use NONE, ERRORS, WARNINGS or ALL. WARNINGS is used until it is fixed");
                 return LogLevel.WARNINGS;
             }
             return parsed;
         } catch (Exception e) {
-            EffectificationLogger.warn("Could not read " + file + " (is it valid JSON?): " + e.getMessage()
-                + "; using logLevel WARNINGS");
+            EffectificationLogger.warn("Could not read config/effectification/" + SETTINGS_FILE + ": " + reason(e)
+                + ". logLevel WARNINGS is used until it is fixed; restart after fixing");
             return LogLevel.WARNINGS;
         }
     }
@@ -85,8 +85,18 @@ public final class EffectificationConfig {
         return write(dir.resolve(SETTINGS_FILE), root);
     }
 
-    /** The static mappings; an empty file is written when there is none. */
+    /** {@link #loadStatic(Path, Consumer, Consumer, Consumer)} with every problem logged as a warning. */
     public static List<EffectMappingEntry> loadStatic(Path dir) {
+        return loadStatic(dir, EffectificationLogger::warn, EffectificationLogger::warn, EffectificationLogger::error);
+    }
+
+    /**
+     * The static mappings; an empty file is written when there is none. {@code skipped}: a mapping that could not be
+     * used; {@code warnings}: the rest (an unknown field); {@code unreadable}: the whole file could not be read, so no
+     * static mapping is used.
+     */
+    public static List<EffectMappingEntry> loadStatic(Path dir, Consumer<String> skipped, Consumer<String> warnings,
+                                                      Consumer<String> unreadable) {
         Path file = dir.resolve(STATIC_FILE);
         if (!Files.exists(file)) {
             JsonObject root = new JsonObject();
@@ -100,9 +110,10 @@ public final class EffectificationConfig {
         }
         String name = "config/effectification/" + STATIC_FILE;
         try {
-            return MappingFiles.parse(readJson(file), name, EffectificationLogger::warn);
+            return MappingFiles.parse(readJson(file), name, skipped, warnings);
         } catch (Exception e) {
-            EffectificationLogger.warn("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
+            unreadable.accept("Could not read " + name + ": " + reason(e) + ". No static mappings are used until it is"
+                + " fixed; restart after fixing");
             return List.of();
         }
     }
@@ -131,11 +142,12 @@ public final class EffectificationConfig {
                     files.add(p);
                 } else if (fileName.toLowerCase(Locale.ROOT).endsWith(".json")) {
                     warnings.accept("config/effectification/" + MAPPINGS_DIR + "/" + fileName
-                        + " is not read: the extension must be .json in lower case");
+                        + " is not read: rename it to end in .json (lower case)");
                 }
             }
         } catch (IOException | RuntimeException e) {
-            skipped.accept("Could not list " + folder + ": " + e.getMessage());
+            skipped.accept("Could not read the folder config/effectification/" + MAPPINGS_DIR + ": " + reason(e)
+                + ". Its mappings are skipped");
             return out;
         }
         files.sort(FILE_ORDER);
@@ -144,7 +156,8 @@ public final class EffectificationConfig {
             try {
                 out.addAll(MappingFiles.parse(readJson(file), name, skipped, warnings));
             } catch (Exception e) {
-                skipped.accept("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
+                skipped.accept("Could not read " + name + ": " + reason(e) + ". Its mappings are skipped; fix it and"
+                    + " run /reload");
             }
         }
         return out;
@@ -207,8 +220,40 @@ public final class EffectificationConfig {
             writeJson(file, root);
             return true;
         } catch (IOException | RuntimeException e) {
-            EffectificationLogger.warn("Could not write " + file + ": " + e.getMessage());
+            EffectificationLogger.warn("Could not write " + display(file) + ": " + reason(e));
             return false;
         }
+    }
+
+    /**
+     * {@code file} as the player sees it: {@code config/effectification/...} for a file in the mod's config folder,
+     * otherwise its name.
+     */
+    public static String display(Path file) {
+        Path p = file.toAbsolutePath().normalize();
+        for (int i = p.getNameCount() - 1; i >= 0; i--) {
+            if (p.getName(i).toString().equals("effectification") && i > 0
+                && p.getName(i - 1).toString().equals("config")) {
+                String rest = i + 1 < p.getNameCount() ? p.subpath(i + 1, p.getNameCount()).toString() : "";
+                return "config/effectification" + (rest.isEmpty() ? "" : "/" + rest.replace('\\', '/'));
+            }
+        }
+        return p.getFileName() == null ? p.toString() : p.getFileName().toString();
+    }
+
+    /**
+     * Why reading or writing failed, in words: the message of {@code e} without the Java class names in front of it
+     * ("com.google.gson.stream.MalformedJsonException: ..."), "invalid JSON" for a JSON syntax error.
+     */
+    public static String reason(Throwable e) {
+        String message = e.getMessage();
+        if (e instanceof java.nio.file.NoSuchFileException) return "the file does not exist";
+        if (e instanceof java.nio.file.AccessDeniedException) return "access denied";
+        if (e instanceof java.nio.charset.CharacterCodingException) return "it is not UTF-8 text";
+        if (message == null || message.isBlank()) {
+            return e instanceof com.google.gson.JsonParseException ? "invalid JSON" : "unknown error";
+        }
+        message = message.replaceAll("^(?:[a-zA-Z_$][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error): ", "").trim();
+        return e instanceof com.google.gson.JsonParseException ? "invalid JSON (" + message + ")" : message;
     }
 }

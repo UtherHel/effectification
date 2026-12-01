@@ -7,6 +7,7 @@ import dev.utherhel.effectification.config.LogLevel;
 import dev.utherhel.effectification.config.MappingCheck;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 //? if fabric {
@@ -41,6 +42,11 @@ public final class Effectification {
     private static final AtomicLong effectUnifierVersion = new AtomicLong(); // incremented on each reload
     /** The effect registry is complete (all mods registered their effects); mappings can be checked against it. */
     private static volatile boolean effectRegistryReady = false;
+    /** The problems of the static mappings are logged once per game, not at every load of the data packs. */
+    private static final AtomicBoolean staticReported = new AtomicBoolean();
+    /** static_mappings.json: mappings (or the whole file) skipped, and other warnings, when it was read. */
+    private static int staticSkipped = 0;
+    private static int staticWarnings = 0;
 
     private Effectification() {
     }
@@ -54,10 +60,27 @@ public final class Effectification {
         Path dir = configDir();
         LegacyConfig.migrate(dir);
         logLevel = EffectificationConfig.loadLogLevel(dir);
-        staticMappings = List.copyOf(EffectificationConfig.loadStatic(dir));
+        int[] counts = {0, 0};
+        staticMappings = List.copyOf(EffectificationConfig.loadStatic(dir,
+            message -> {
+                counts[0]++;
+                EffectificationLogger.warn(message);
+            },
+            message -> {
+                counts[1]++;
+                EffectificationLogger.warn(message);
+            },
+            message -> {
+                counts[0]++;
+                EffectificationLogger.error(message);
+            }));
+        staticSkipped = counts[0];
+        staticWarnings = counts[1];
         rebuild();
-        EffectificationLogger.info("Loaded " + staticMappings.size() + " static mappings; the others load with the"
-            + " data packs");
+        if (!staticMappings.isEmpty()) {
+            EffectificationLogger.info("Read " + staticMappings.size() + " static mappings from config/effectification/"
+                + EffectificationConfig.STATIC_FILE);
+        }
     }
 
     /** Called once the effect registry is complete: the static aliases are in, and the mappings can be checked. */
@@ -71,9 +94,25 @@ public final class Effectification {
             for (EffectMappingEntry mapping : dynamicMappings) mapping.clearResolvedTarget();
             rebuild();
         }
-        if (first && !staticMappings.isEmpty()) {
-            MappingCheck.report(staticMappings, List.of(), 0);
+        // the data packs may never load (a client in the menu): the problems of the static mappings are told now
+        if (first && claimStaticReport()) {
+            MappingCheck.reportStatic(staticMappings);
         }
+    }
+
+    /** True the first time only: whoever gets it logs the problems of the static mappings (once per game). */
+    public static boolean claimStaticReport() {
+        return staticReported.compareAndSet(false, true);
+    }
+
+    /** The mappings of static_mappings.json that could not be read (a whole unreadable file counts as one). */
+    public static int getStaticSkipped() {
+        return staticSkipped;
+    }
+
+    /** The other warnings of static_mappings.json (unknown fields and the like). */
+    public static int getStaticWarnings() {
+        return staticWarnings;
     }
 
     /** The mappings of the data packs and the config folder (server), or the ones the server sent (client). */
@@ -87,9 +126,10 @@ public final class Effectification {
     }
 
     private static synchronized void rebuild() {
+        // before the new mappings are used: their warnings are logged once again
+        EffectificationLogger.resetWarnOnce();
         effectUnifier = new EffectUnifier(staticMappings, dynamicMappings);
         effectUnifierVersion.incrementAndGet(); // lets callers see that the mappings were read again
-        EffectificationLogger.resetWarnOnce();
     }
 
     public static long getEffectUnifierVersion() {
