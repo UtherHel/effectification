@@ -23,6 +23,13 @@ public final class JsonText {
     /** Never inflate more than this: a malformed or hostile packet cannot make the receiver run out of memory. */
     private static final int MAX_INFLATED = 8 * 1024 * 1024;
     private static final int MAX_COMPRESSED = 2 * 1024 * 1024;
+    /** The server inflates at most this from a client: no legitimate mapping file the editor sends is this large. */
+    public static final int MAX_INFLATED_FROM_CLIENT = 1024 * 1024;
+    /**
+     * What a server-to-client packet may hold in all is 1 MiB (vanilla); keep the compressed text below it with room
+     * for the rest of the packet, or the client is disconnected.
+     */
+    public static final int MAX_COMPRESSED_TO_CLIENT = 1000 * 1000;
 
     private JsonText() {
     }
@@ -46,16 +53,31 @@ public final class JsonText {
         buf.writeByteArray(compress(json));
     }
 
+    /** Whether {@code json} fits into a packet to a client. */
+    public static boolean fitsToClient(String json) {
+        return compress(json).length <= MAX_COMPRESSED_TO_CLIENT;
+    }
+
+    /** Reads a text sent by the server (to the client). */
     public static String read(FriendlyByteBuf buf) {
-        byte[] compressed = buf.readByteArray(MAX_COMPRESSED);
+        return read(buf, MAX_COMPRESSED, MAX_INFLATED);
+    }
+
+    /** Reads a text sent by a client (to the server), with the tighter limits of a client-to-server packet. */
+    public static String readFromClient(FriendlyByteBuf buf) {
+        return read(buf, MAX_COMPRESSED_TO_SERVER + 1024, MAX_INFLATED_FROM_CLIENT);
+    }
+
+    private static String read(FriendlyByteBuf buf, int maxCompressed, int maxInflated) {
+        byte[] compressed = buf.readByteArray(maxCompressed);
         try (InputStream in = new InflaterInputStream(new ByteArrayInputStream(compressed))) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];
             int total = 0;
             for (int n; (n = in.read(chunk)) > 0; ) {
                 total += n;
-                if (total > MAX_INFLATED) {
-                    throw new IllegalArgumentException("mapping file larger than " + MAX_INFLATED + " bytes");
+                if (total > maxInflated) {
+                    throw new IllegalArgumentException("mapping file larger than " + maxInflated + " bytes");
                 }
                 out.write(chunk, 0, n);
             }

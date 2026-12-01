@@ -40,7 +40,7 @@ public record DeleteMappingFilePayload(String fileName) implements CustomPacketP
     *///?}
 
     public static DeleteMappingFilePayload decode(FriendlyByteBuf buf) {
-        return new DeleteMappingFilePayload(buf.readUtf());
+        return new DeleteMappingFilePayload(buf.readUtf(PayloadLimits.MAX_FILE_ID));
     }
 
     public void encode(FriendlyByteBuf buf) {

@@ -39,9 +39,6 @@ public final class EffectificationFabric implements ModInitializer {
                 @Override
                 public void onResourceManagerReload(ResourceManager manager) {
                     MappingLoader.load(manager);
-                    //? if >=1.20.5 {
-                    EffectificationFabricPayloadHandler.setResourceManager(manager);
-                    //?}
                 }
             }
         );

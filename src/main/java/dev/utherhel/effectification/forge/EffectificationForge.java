@@ -14,6 +14,7 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.OnDatapackSyncEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -26,6 +27,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.OnDatapackSyncEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 //?}
 
 /^^ Forge 1.20.1 and NeoForge 20.4, which share Forge's networking API (NeoForge through forge/network). ^/
@@ -53,6 +55,12 @@ public final class EffectificationForge {
         NeoForge.EVENT_BUS.addListener((OnDatapackSyncEvent event) ->
         //?}
             EffectificationPayloadHandler.onDatapackSync(event.getPlayerList().getServer(), event.getPlayer()));
+        //? if forge {
+        /^MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
+        ^///?} else {
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
+        //?}
+            EffectificationPayloadHandler.onServerStopped());
 
         EffectificationPayloadHandler.register();
         //? if forge {

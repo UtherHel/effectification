@@ -35,14 +35,16 @@ public final class EffectificationCommand {
                 .then(literal("gui")
                     .executes(ctx -> {
                         ServerPlayer player = ctx.getSource().getPlayer();
-                        if (player != null) {
-                            EffectificationPayloadHandler.CHANNEL.send(
-                                PacketDistributor.PLAYER.with(() -> player),
-                                new OpenGuiPayload()
-                            );
+                        if (player == null) {
+                            ctx.getSource().sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                            return 1;
                         }
+                        EffectificationPayloadHandler.CHANNEL.send(
+                            PacketDistributor.PLAYER.with(() -> player),
+                            new OpenGuiPayload()
+                        );
                         ctx.getSource().sendSuccess(() ->
-                            Component.translatable("command.effectification.gui.opening"), true);
+                            Component.translatable("command.effectification.gui.opening"), false);
                         return 1;
                     }))
         );

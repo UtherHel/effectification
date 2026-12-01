@@ -40,7 +40,7 @@ public record RequestMappingFileContentPayload(String fileName) implements Custo
     *///?}
 
     public static RequestMappingFileContentPayload decode(FriendlyByteBuf buf) {
-        return new RequestMappingFileContentPayload(buf.readUtf());
+        return new RequestMappingFileContentPayload(buf.readUtf(PayloadLimits.MAX_FILE_ID));
     }
 
     public void encode(FriendlyByteBuf buf) {

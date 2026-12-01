@@ -14,6 +14,9 @@ import dev.utherhel.effectification.network.DeleteMappingFilePayload;
 import dev.utherhel.effectification.network.MappingFileContentPayload;
 import dev.utherhel.effectification.network.MappingFileEntry;
 import dev.utherhel.effectification.network.MappingFilesListPayload;
+import dev.utherhel.effectification.network.MappingFileResultPayload;
+import dev.utherhel.effectification.network.MappingFileService;
+import dev.utherhel.effectification.network.PayloadLimits;
 import dev.utherhel.effectification.network.OpenGuiPayload;
 import dev.utherhel.effectification.network.RequestEffectsListPayload;
 import dev.utherhel.effectification.network.RequestMappingFileContentPayload;
@@ -29,6 +32,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -62,7 +66,8 @@ import net.neoforged.fml.loading.FMLPaths;
 public final class EffectificationPayloadHandler {
 
     // 2: mapping files travel compressed, and the server sends its mappings to the clients
-    private static final String PROTOCOL_VERSION = "2";
+    // 3: every message has a direction, and save/delete requests are answered with MappingFileResultPayload
+    private static final String PROTOCOL_VERSION = "3";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
@@ -77,6 +82,8 @@ public final class EffectificationPayloadHandler {
     public static Consumer<MappingFilesListPayload> filesListHandler = p -> {};
     public static BiConsumer<String, String> fileContentHandler = (n, c) -> {};
     public static Consumer<List<String>> effectsHandler = a -> {};
+    // the answer to a save or delete request; the client setup delivers it to MappingsScreen.deliverFileResult
+    public static Consumer<MappingFileResultPayload> fileResultHandler = p -> {};
 
     private static int nextId = 0;
 
@@ -91,7 +98,13 @@ public final class EffectificationPayloadHandler {
         }
     }
 
+    // ServerStoppedEvent: forget the server, so a broadcast cannot reach a stopped one
+    public static void onServerStopped() {
+        syncServer = null;
+    }
+
     private static void sendSync(ServerPlayer player, SyncMappingsPayload payload) {
+        if (!payload.fitsInPacket()) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload);
     }
 
@@ -152,8 +165,10 @@ public final class EffectificationPayloadHandler {
             ctx.get().enqueueWork(() -> {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_SERVER) {
                     ServerPlayer player = ctx.get().getSender();
-                    if (dev.utherhel.effectification.network.AdminGate.isAllowed(player)) {
-                        handleSaveFile(player.getServer(), msg);
+                    if (player != null) {
+                        // answered also when refused, so the editor can tell the player
+                        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                            MappingFileService.save(player.getServer(), player, msg.fileName(), msg.jsonContent()));
                     }
                 }
             });
@@ -164,8 +179,9 @@ public final class EffectificationPayloadHandler {
             ctx.get().enqueueWork(() -> {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_SERVER) {
                     ServerPlayer player = ctx.get().getSender();
-                    if (dev.utherhel.effectification.network.AdminGate.isAllowed(player)) {
-                        handleDeleteFile(player.getServer(), msg);
+                    if (player != null) {
+                        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                            MappingFileService.delete(player.getServer(), player, msg.fileName()));
                     }
                 }
             });
@@ -207,6 +223,15 @@ public final class EffectificationPayloadHandler {
             });
             ctx.get().setPacketHandled(true);
         });
+        registerMessage(MappingFileResultPayload.class, MappingFileResultPayload::encode, MappingFileResultPayload::decode, (msg, ctx) -> {
+            ctx.get().enqueueWork(() -> {
+                if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT) {
+                    fileResultHandler.accept(msg);
+                }
+            });
+            ctx.get().setPacketHandled(true);
+        });
+
         dev.utherhel.effectification.data.MappingSync.broadcaster = payload -> {
             MinecraftServer server = syncServer;
             if (server == null) return;
@@ -219,19 +244,30 @@ public final class EffectificationPayloadHandler {
     }
 
     private static <T> void registerMessage(Class<T> clazz, BiConsumer<T, FriendlyByteBuf> encoder, java.util.function.Function<FriendlyByteBuf, T> decoder, BiConsumer<T, java.util.function.Supplier<NetworkEvent.Context>> consumer) {
-        CHANNEL.registerMessage(nextId++, clazz, encoder, decoder, consumer);
+        // With a direction the receiver drops a message sent the wrong way before decoding it
+        CHANNEL.registerMessage(nextId++, clazz, encoder, decoder, consumer, Optional.of(directionOf(clazz)));
+    }
+
+    private static NetworkDirection directionOf(Class<?> clazz) {
+        boolean toClient = clazz == OpenGuiPayload.class
+            || clazz == MappingFilesListPayload.class
+            || clazz == MappingFileContentPayload.class
+            || clazz == EffectsListPayload.class
+            || clazz == SyncMappingsPayload.class
+            || clazz == MappingFileResultPayload.class;
+        return toClient ? NetworkDirection.PLAY_TO_CLIENT : NetworkDirection.PLAY_TO_SERVER;
     }
 
     private static MappingFilesListPayload buildFileList(MinecraftServer server) {
         Map<String, MappingFileEntry> byId = new LinkedHashMap<>();
 
         if (server != null) {
-            for (String id : listWorldFileIds(server)) {
+            for (String id : MappingFileService.listWorldFileIds(server)) {
                 byId.put(id, new MappingFileEntry(id, true));
             }
         }
 
-        ResourceManager resourceManager = server.getResourceManager();
+        ResourceManager resourceManager = server == null ? null : server.getResourceManager();
         if (resourceManager != null) {
             Map<ResourceLocation, Resource> resources = resourceManager.listResources(
                 MappingFileNames.MAPPINGS_DIR,
@@ -255,11 +291,11 @@ public final class EffectificationPayloadHandler {
     private static void handleRequestFileContent(ServerPlayer player, RequestMappingFileContentPayload payload, ResourceManager resourceManager) {
         String id = MappingFileNames.toValidId(payload.fileName());
         if (id == null) {
-            EffectificationLogger.warn("Rejected mapping file id: " + payload.fileName());
+            EffectificationLogger.warn("Rejected mapping file id: " + PayloadLimits.sanitize(payload.fileName()));
             return;
         }
 
-        Path worldFilePath = getWorldFilePath(player.getServer(), id);
+        Path worldFilePath = MappingFileService.worldFilePath(player.getServer(), id);
         if (Files.isRegularFile(worldFilePath)) {
             try {
                 String content = Files.readString(worldFilePath, StandardCharsets.UTF_8);
@@ -293,91 +329,6 @@ public final class EffectificationPayloadHandler {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new MappingFileContentPayload(id, "{\n  \"mappings\": []\n}"));
     }
 
-    private static void handleSaveFile(MinecraftServer server, SaveMappingFilePayload payload) {
-        String id = MappingFileNames.toValidId(payload.fileName());
-        if (id == null) {
-            EffectificationLogger.warn("Rejected mapping file id: " + payload.fileName());
-            return;
-        }
-        Path filePath = getWorldFilePath(server, id);
-
-        try {
-            JsonObject json = JsonParser.parseString(payload.jsonContent()).getAsJsonObject();
-            Files.createDirectories(filePath.getParent());
-            ensureWorldDatapackMeta(server);
-            Files.writeString(filePath, new GsonBuilder().setPrettyPrinting().create().toJson(json), StandardCharsets.UTF_8);
-            EffectificationLogger.info("Saved mapping file: " + id);
-            MappingLoader.load(server.getResourceManager());
-        } catch (Exception e) {
-            EffectificationLogger.error("Failed to save mapping file " + id + ": " + e.getMessage());
-        }
-    }
-
-    private static void handleDeleteFile(MinecraftServer server, DeleteMappingFilePayload payload) {
-        String id = MappingFileNames.toValidId(payload.fileName());
-        if (id == null) {
-            EffectificationLogger.warn("Rejected mapping file id: " + payload.fileName());
-            return;
-        }
-        Path filePath = getWorldFilePath(server, id);
-        try {
-            Files.deleteIfExists(filePath);
-            EffectificationLogger.info("Deleted mapping file: " + id);
-            MappingLoader.load(server.getResourceManager());
-        } catch (IOException e) {
-            EffectificationLogger.error("Failed to delete mapping file " + id + ": " + e.getMessage());
-        }
-    }
-
-    private static Path getWorldDatapackRoot(MinecraftServer server) {
-        return server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("datapacks/effectification_gui");
-    }
-
-    private static Path getWorldFilePath(MinecraftServer server, String id) {
-        return getWorldDatapackRoot(server)
-            .resolve("data")
-            .resolve(MappingFileNames.namespaceOf(id))
-            .resolve(MappingFileNames.MAPPINGS_DIR)
-            .resolve(MappingFileNames.fileNameOf(id));
-    }
-
-    private static List<String> listWorldFileIds(MinecraftServer server) {
-        Path dataDir = getWorldDatapackRoot(server).resolve("data");
-        if (!Files.isDirectory(dataDir)) return List.of();
-
-        List<String> ids = new ArrayList<>();
-        try (var namespaces = Files.list(dataDir)) {
-            for (Path nsDir : namespaces.toList()) {
-                if (!Files.isDirectory(nsDir)) continue;
-                String namespace = nsDir.getFileName().toString();
-                Path mappingsDir = nsDir.resolve(MappingFileNames.MAPPINGS_DIR);
-                if (!Files.isDirectory(mappingsDir)) continue;
-
-                try (var stream = Files.list(mappingsDir)) {
-                    stream.filter(Files::isRegularFile)
-                        .map(p -> p.getFileName().toString())
-                        .filter(MappingFileNames::isValidFileName)
-                        .forEach(name -> ids.add(MappingFileNames.id(namespace, name)));
-                }
-            }
-        } catch (IOException e) {
-            EffectificationLogger.warn("Failed to list world datapack mappings: " + e.getMessage());
-        }
-        return ids;
-    }
-
-    private static void ensureWorldDatapackMeta(MinecraftServer server) throws IOException {
-        Path meta = getWorldDatapackRoot(server).resolve("pack.mcmeta");
-        if (Files.exists(meta)) return;
-
-        Files.createDirectories(meta.getParent());
-        JsonObject pack = new JsonObject();
-        pack.addProperty("description", "Effectification GUI mappings");
-        pack.addProperty("pack_format", SharedConstants.getCurrentVersion().getPackVersion(PackType.SERVER_DATA));
-        JsonObject root = new JsonObject();
-        root.add("pack", pack);
-        Files.writeString(meta, new GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
-    }
 
     private EffectificationPayloadHandler() {}
 }

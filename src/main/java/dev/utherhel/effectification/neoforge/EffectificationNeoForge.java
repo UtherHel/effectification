@@ -36,6 +36,8 @@ public final class EffectificationNeoForge {
         MappingSync.broadcaster = payload -> {
             MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
             if (server == null) return;
+            // too large for one packet: logged once, and the clients keep their mappings instead of being disconnected
+            if (!payload.fitsInPacket()) return;
             server.execute(() -> {
                 for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                     PacketDistributor.sendToPlayer(player, payload);
@@ -47,10 +49,12 @@ public final class EffectificationNeoForge {
     /^^ The editor works with the current data; a player who joins gets the server's mappings. ^/
     @SubscribeEvent
     public void onDatapackSync(OnDatapackSyncEvent event) {
-        EffectificationPayloadHandler.currentResourceManager = event.getPlayerList().getServer().getResourceManager();
         ServerPlayer joined = event.getPlayer();
         if (joined != null) {
-            PacketDistributor.sendToPlayer(joined, MappingSync.payload());
+            var payload = MappingSync.payload();
+            if (payload.fitsInPacket()) {
+                PacketDistributor.sendToPlayer(joined, payload);
+            }
         }
     }
 

@@ -42,10 +42,10 @@ public record MappingFilesListPayload(List<MappingFileEntry> files) implements C
     *///?}
 
     public static MappingFilesListPayload decode(FriendlyByteBuf buf) {
-        int size = buf.readVarInt();
-        List<MappingFileEntry> files = new ArrayList<>(size);
+        int size = PayloadLimits.readListSize(buf, PayloadLimits.MAX_FILES, 2);
+        List<MappingFileEntry> files = new ArrayList<>(PayloadLimits.initialCapacity(size));
         for (int i = 0; i < size; i++) {
-            files.add(new MappingFileEntry(buf.readUtf(), buf.readBoolean()));
+            files.add(new MappingFileEntry(buf.readUtf(PayloadLimits.MAX_FILE_ID), buf.readBoolean()));
         }
         return new MappingFilesListPayload(files);
     }
