@@ -5,7 +5,8 @@ mod.group = "dev.utherhel.effectification"
 mod.version = "2.1.0"
 
 publish.status = "stable"
-publish.dry_run = false
+# true by default: a real upload needs publish.dry_run = false set on purpose
+publish.dry_run = true
 publish.modrinth = true
 publish.modrinth_id = "efENFWZV"
 publish.curseforge = true
@@ -89,7 +90,6 @@ mod.loader_compat = "[21.9,)"
 deps.neo_loader = "21.10.64"
 
 ["1.21.8"]
-mod.pack_format = 81
 
 [fabric."1.21.8"]
 mod.mc_releases = ["1.21.6", "1.21.7", "1.21.8"]
@@ -105,7 +105,6 @@ deps.neo_loader = "21.8.57"
 
 ["1.21.5"]
 mod.mc_releases = ["1.21.5"]
-mod.pack_format = 71
 
 [fabric."1.21.5"]
 mod.mc_compat = "1.21.5"
@@ -119,7 +118,6 @@ deps.neo_loader = "21.5.101"
 
 ["1.21.4"]
 mod.mc_releases = ["1.21.4"]
-mod.pack_format = 61
 
 [fabric."1.21.4"]
 mod.mc_compat = "1.21.4"
@@ -133,7 +131,6 @@ deps.neo_loader = "21.4.161"
 
 ["1.21.3"]
 mod.mc_releases = ["1.21.2", "1.21.3"]
-mod.pack_format = 57
 
 [fabric."1.21.3"]
 mod.mc_compat = ">=1.21.2 <=1.21.3"
@@ -146,7 +143,6 @@ mod.loader_compat = "[21.2,)"
 deps.neo_loader = "21.3.100"
 
 ["1.21.1"]
-mod.pack_format = 48
 
 [fabric."1.21.1"]
 mod.mc_releases = ["1.21", "1.21.1"]
@@ -164,7 +160,6 @@ deps.neo_loader = "21.1.267"
 ["1.20.6"]
 mod.fml_compat = "[3,)"
 mod.mc_releases = ["1.20.5", "1.20.6"]
-mod.pack_format = 41
 
 [fabric."1.20.6"]
 mod.mc_compat = ">=1.20.5 <=1.20.6"
@@ -179,7 +174,6 @@ deps.neo_loader = "20.6.144"
 ["1.20.4"]
 mod.fml_compat = "[2,)"
 mod.mc_releases = ["1.20.4"]
-mod.pack_format = 26
 
 [fabric."1.20.4"]
 mod.mc_compat = "1.20.4"
@@ -193,11 +187,10 @@ deps.neo_loader = "20.4.253"
 
 ["1.20.1"]
 mod.mc_releases = ["1.20.1"]
-mod.pack_format = 15
 
 [fabric."1.20.1"]
 mod.mc_compat = "1.20.1"
-mod.loader_compat = ">=0.18.4"
+mod.loader_compat = ">=0.15"
 deps.fabric_api = "0.92.12+1.20.1"
 
 [forge."1.20.1"]

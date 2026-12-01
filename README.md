@@ -48,12 +48,14 @@ Every Stun except the resistances and immunities becomes Relics' Stun, or Alex's
 | `source` / `sources` | - | the effect to replace: an ID, or a pattern with `*` (`somemod:*` is every effect of one mod; `*:*` is not allowed) |
 | `exclude` | none | IDs or patterns the source skips |
 | `target` / `targets` | - | the effect to use instead; with several, the first installed one |
-| `amplifierMultiplier` | 1 | the level is multiplied by it (kept within 0 - 255) |
+| `amplifierMultiplier` | 1 | the amplifier is multiplied by it and rounded (kept within 0 - 255); the amplifier is the level minus one, so level I is amplifier 0 and stays level I. With `2`, level II (amplifier 1) becomes level III (amplifier 2), level III (amplifier 2) becomes level V (amplifier 4) |
 | `mode` | `bidirectional` | `bidirectional`: checks for the source find the target; `unidirectional`: they don't, so the source mod stops reacting; `onlyVisualChange`: only the target's name and icon are shown |
 | `extraApplyEffectTick` | none | effects whose tick also runs while the target is active, for their particles or sounds |
 | `discardEffectTick` | none | effects whose tick is blocked; patterns allowed |
 
-When two mappings name the same effect, the later one wins: first the built-in file `data/effectification/effectification/mappings/defaults.json`, then `config/effectification/mappings/`, then the data packs. A data pack with a file of the same path replaces the built-in one.
+When several mappings match an effect, one with its exact ID as the source beats any pattern, whatever file it is in. Between two exact mappings, or between two patterns, the later one wins. Files are read in this order: the built-in `data/effectification/effectification/mappings/defaults.json`, then `config/effectification/mappings/*.json` by file name, then the other data pack files `data/<namespace>/effectification/mappings/*.json`, sorted by their path inside `effectification/mappings/` and then by namespace; a file is read from top to bottom. A data pack file with the same namespace and path as another, the built-in one included, replaces it, as data packs do. Mappings from these files win over static mappings.
+
+Mappings can form a chain: if A becomes B and B becomes C, A becomes C. A loop (A becomes B, B becomes A) is ignored, with a warning in the log.
 
 **Static mappings** are for an effect of a mod you removed: its ID becomes the target, so old worlds and commands keep working. They go into `config/effectification/static_mappings.json` (same format) on the server and every client, and need a restart. On Forge 1.20.1 commands still need the target's own ID.
 
