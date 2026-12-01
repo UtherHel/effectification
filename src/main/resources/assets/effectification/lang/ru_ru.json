@@ -71,8 +71,5 @@
   "effectification.gui.result.io_error": "Сервер не смог записать файл",
   "effectification.gui.result.too_large": "Файл слишком большой",
   "command.effectification.gui.opening": "Открываю редактор Effectification...",
-  "command.effectification.gui.player_only": "Эту команду может выполнить только игрок",
-  "command.effectification.gui.saved": "Сохранено: %s",
-  "command.effectification.gui.invalid_name": "Недопустимое имя файла сопоставлений: %s",
-  "command.effectification.gui.deleted": "Удалено: %s"
+  "command.effectification.gui.player_only": "Эту команду может выполнить только игрок"
 }

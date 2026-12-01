@@ -71,8 +71,5 @@
   "effectification.gui.result.io_error": "The server could not write the file",
   "effectification.gui.result.too_large": "The file is too large",
   "command.effectification.gui.opening": "Opening the Effectification editor...",
-  "command.effectification.gui.player_only": "This command can only be used by a player",
-  "command.effectification.gui.saved": "Saved %s",
-  "command.effectification.gui.invalid_name": "Invalid mapping file name: %s",
-  "command.effectification.gui.deleted": "Deleted %s"
+  "command.effectification.gui.player_only": "This command can only be used by a player"
 }
