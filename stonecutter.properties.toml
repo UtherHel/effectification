@@ -2,7 +2,7 @@
 mod.id = "effectification"
 mod.name = "Effectification"
 mod.group = "dev.utherhel.effectification"
-mod.version = "2.1.0"
+mod.version = "2.2.0"
 
 publish.status = "stable"
 # true by default: a real upload needs publish.dry_run = false set on purpose

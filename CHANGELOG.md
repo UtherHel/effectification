@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 (2026-12-01; Fabric, Forge, NeoForge; 1.20.1 - 26.3)
 
-Draft, from the code review; the version is not set yet.
+### Changed
+- The network protocol changed (channel v3): the client and the server both need Effectification 2.2.0; a player with an older version cannot join a server with 2.2.0 and the other way round
 
 ### Fixed
+- Static mappings on Forge 1.20.1: `/effect` and other commands accept the source ID of a static mapping, as on the other loaders
 - An effect is really converted when it is applied: the entity gets the target effect instead of the source with a different look
 - Chains of mappings are followed (A to B and B to C turn A into C); a loop of mappings is ignored with a warning
 - `exclude` is checked against the effect actually applied, not only against the pattern
