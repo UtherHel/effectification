@@ -64,16 +64,12 @@ public class EffectUnifier {
         for (EffectMappingEntry mapping : dynamics) {
             add(mapping, dynamicSourceToMapping, dynamicWildcardMappings);
         }
-
-        EffectificationLogger.info("Loaded " + statics.size() + " static and " + dynamics.size() + " other mappings");
     }
 
     private void add(EffectMappingEntry mapping, Map<String, EffectMappingEntry> exact, List<EffectMappingEntry> wildcards) {
         if (mapping.isWildcard()) {
-            if (mapping.isDangerous()) {
-                EffectificationLogger.warnOnce("dangerous source " + mapping.getSourceEffect(), "Mapping '"
-                    + mapping.getSourceEffect() + "' (" + mapping.getOrigin() + ") is ignored: it would convert every effect");
-            } else {
+            // a source that matches every effect (*:*) is left out; MappingCheck reports it when the mappings load
+            if (!mapping.isDangerous()) {
                 wildcards.add(mapping);
             }
         } else {
@@ -127,9 +123,9 @@ public class EffectUnifier {
             }
             for (String pattern : mapping.getExtraApplyEffectTickList()) {
                 if (EffectMappingEntry.isDangerousPattern(pattern)) {
-                    EffectificationLogger.warnOnce("extra " + pattern, "extraApplyEffectTick '" + pattern + "' ("
-                        + mapping.getOrigin() + ") is ignored: it would tick every effect");
-                } else if (pattern.contains("*")) {
+                    continue; // reported by MappingCheck when the mappings load
+                }
+                if (pattern.contains("*")) {
                     found.addAll(getMatchingEffects(pattern));
                 } else {
                     MobEffect extra = EffectUtils.getEffectByName(pattern);
@@ -281,8 +277,7 @@ public class EffectUnifier {
         seen.add(effectId);
         while (targetId != null) {
             if (!seen.add(targetId)) {
-                warnCycle(effectId, seen, targetId, chain);
-                return null;
+                return null; // a loop: reported by MappingCheck when the mappings load (findLoop)
             }
             EffectMappingEntry next = getMapping(targetId);
             if (next == null || next.isOnlyVisualChange()) {
@@ -303,15 +298,32 @@ public class EffectUnifier {
         return new Resolution(first, target, multiplier);
     }
 
-    private static void warnCycle(String effectId, Set<String> seen, String repeated, List<EffectMappingEntry> chain) {
-        StringBuilder origins = new StringBuilder();
-        for (EffectMappingEntry mapping : chain) {
-            if (origins.length() > 0) origins.append("; ");
-            origins.append(mapping.getSourceEffect()).append(" -> ").append(mapping.getTargetEffect())
-                .append(" (").append(mapping.getOrigin()).append(")");
+    /**
+     * The loop that {@link #resolve} runs into from {@code effectId}, as the effect IDs of the loop with the first one
+     * repeated at the end ({@code a, b, a}); null when there is none. Follows the same steps as the resolution.
+     */
+    public List<String> findLoop(String effectId) {
+        EffectMappingEntry mapping = getMapping(effectId);
+        List<String> path = new ArrayList<>();
+        path.add(effectId);
+        String current = effectId;
+        while (mapping != null && !mapping.isOnlyVisualChange()) {
+            MobEffect target = mapping.getResolvedTargetEffect();
+            String targetId = target == null ? null : EffectUtils.getEffectId(target);
+            if (targetId == null || targetId.equals(current)) {
+                return null; // no target installed, or a mapping onto the effect itself
+            }
+            int index = path.indexOf(targetId);
+            if (index >= 0) {
+                List<String> loop = new ArrayList<>(path.subList(index, path.size()));
+                loop.add(targetId);
+                return loop;
+            }
+            path.add(targetId);
+            current = targetId;
+            mapping = getMapping(targetId);
         }
-        EffectificationLogger.warnOnce("cycle " + effectId, "Mappings form a cycle: " + String.join(" -> ", seen)
-            + " -> " + repeated + "; " + effectId + " is not converted. Mappings: " + origins);
+        return null;
     }
 
     /**
@@ -323,25 +335,22 @@ public class EffectUnifier {
         if (resolution == null) {
             return amplifier;
         }
-        return scaleAmplifier(sourceEffect, amplifier, resolution.amplifierMultiplier());
+        return scaleAmplifier(sourceEffect, amplifier, resolution);
     }
 
-    private static int scaleAmplifier(String sourceEffect, int amplifier, double multiplier) {
+    private static int scaleAmplifier(String sourceEffect, int amplifier, Resolution resolution) {
+        double multiplier = resolution.amplifierMultiplier();
         if (multiplier == 1.0) {
             return amplifier;
         }
         long converted = Math.round(amplifier * multiplier);
-        if (converted > 255) {
-            EffectificationLogger.warnOnce("amplifier>255 " + sourceEffect,
-                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + multiplier +
-                " = " + converted + ", above the maximum: 255 is used instead");
-            return 255;
-        }
-        if (converted < 0) {
-            EffectificationLogger.warnOnce("amplifier<0 " + sourceEffect,
-                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + multiplier +
-                " = " + converted + ", below 0: 0 is used instead");
-            return 0;
+        if (converted > 255 || converted < 0) {
+            String origin = resolution.mapping().getOrigin();
+            EffectificationLogger.infoOnce("amplifier " + sourceEffect + " " + amplifier,
+                (origin.isEmpty() ? "Mapping of " + sourceEffect : origin) + ": amplifierMultiplier " + multiplier
+                    + " turns amplifier " + amplifier + " of " + sourceEffect + " into " + converted
+                    + (converted > 255 ? "; capped at 255" : "; raised to 0"));
+            return converted > 255 ? 255 : 0;
         }
         return (int) converted;
     }
@@ -379,7 +388,7 @@ public class EffectUnifier {
             /*accessor.effectification$setEffect(resolution.target());
             *///?}
         }
-        accessor.effectification$setAmplifier(scaleAmplifier(effectId, instance.getAmplifier(), resolution.amplifierMultiplier()));
+        accessor.effectification$setAmplifier(scaleAmplifier(effectId, instance.getAmplifier(), resolution));
         MobEffectInstance hidden = ((MobEffectInstanceAccessor) (Object) instance).effectification$getHiddenEffect();
         accessor.effectification$setHiddenEffect(hidden == null ? null : convertInstance(hidden, includeSelfMappings));
         return copy;

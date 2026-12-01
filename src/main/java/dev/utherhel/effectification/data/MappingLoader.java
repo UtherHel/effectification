@@ -79,7 +79,8 @@ public final class MappingLoader {
                 String text = EffectificationConfig.stripBom(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 result.addAll(MappingFiles.parse(JsonParser.parseString(text), name, skipped, warnings));
             } catch (Exception e) {
-                skipped.accept("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
+                skipped.accept("Could not read " + name + ": " + EffectificationConfig.reason(e)
+                    + ". Its mappings are skipped; fix it and run /reload");
             }
         }
         if (!globalDone) {
@@ -88,7 +89,9 @@ public final class MappingLoader {
 
         token = UUID.randomUUID().toString();
         Effectification.setDynamicMappings(result);
-        MappingCheck.report(Effectification.getStaticMappings(), result, counts[0], counts[1]);
+        // the file problems of static_mappings.json were logged when the game started; they still count here
+        MappingCheck.report(Effectification.getStaticMappings(), result, counts[0] + Effectification.getStaticSkipped(),
+            counts[1] + Effectification.getStaticWarnings(), Effectification.claimStaticReport());
         MappingSync.broadcast();
     }
 

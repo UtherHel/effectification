@@ -113,23 +113,26 @@ public final class EffectificationForge {
             try {
                 if (locked) registry.unfreeze();
                 registry.addAlias(source, targetId);
-                aliasHolder(source, targetId);
+                aliasHolder(mapping, source, targetId);
                 injected++;
             } catch (RuntimeException e) {
-                EffectificationLogger.warn("[Registry] Forge did not take the alias " + id + ": " + e.getMessage());
+                EffectificationLogger.warn("Static mapping " + mapping.getOrigin() + ": " + id + " could not be"
+                    + " redirected to " + mapping.getTargetEffect() + ": " + (e.getMessage() == null
+                    ? "Forge's effect registry refused it" : e.getMessage()));
             } finally {
                 if (locked) registry.freeze();
             }
         }
         if (injected > 0) {
-            EffectificationLogger.info("[Registry] Injected " + injected + " effect aliases into Forge's registry");
+            EffectificationLogger.info("Static mappings: " + injected + " IDs of removed effects now point to their"
+                + " targets");
         }
     }
 
     // Commands (/effect give) look ids up in the holders of Forge's registry wrapper (getHolder(ResourceKey)), which do
     // not follow the registry's aliases: the source id is given the target's holder there too
     @SuppressWarnings("unchecked")
-    private static void aliasHolder(ResourceLocation source, ResourceLocation target) {
+    private static void aliasHolder(EffectMappingEntry mapping, ResourceLocation source, ResourceLocation target) {
         Registry<MobEffect> wrapper = BuiltInRegistries.MOB_EFFECT;
         Holder.Reference<MobEffect> holder = wrapper.getHolder(ResourceKey.create(Registries.MOB_EFFECT, target)).orElse(null);
         if (holder == null) {
@@ -146,9 +149,11 @@ public final class EffectificationForge {
                     // the field is on NamespacedWrapper, maybe a superclass of the registry's class
                 }
             }
-            EffectificationLogger.warn("[Registry] Forge's effect registry has no holder map: commands will not find " + source);
+            EffectificationLogger.warn("Static mapping " + mapping.getOrigin() + ": commands such as /effect will not"
+                + " find " + source + " (saved effects still load as " + target + "); please report this");
         } catch (ReflectiveOperationException | RuntimeException e) {
-            EffectificationLogger.warn("[Registry] Commands will not find the alias " + source + ": " + e.getMessage());
+            EffectificationLogger.warn("Static mapping " + mapping.getOrigin() + ": commands such as /effect will not"
+                + " find " + source + " (saved effects still load as " + target + "); please report this");
         }
     }
     ^///?}

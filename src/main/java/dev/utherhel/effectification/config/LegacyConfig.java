@@ -71,8 +71,9 @@ public final class LegacyConfig {
             try {
                 migrateToml(dir, toml);
             } catch (Exception e) {
-                EffectificationLogger.error("Could not convert " + toml + " to the 2.1 files: " + e.getMessage()
-                    + ". Move its mappings to config/effectification/ by hand (see the mod page).", e);
+                EffectificationLogger.error("Could not convert config/effectification/" + TOML + " (Effectification 2.0): "
+                    + EffectificationConfig.reason(e) + ". Move its mappings to static_mappings.json and mappings/*.json"
+                    + " by hand");
             }
         }
         Path json = dir.resolve(OLD_JSON);
@@ -80,7 +81,8 @@ public final class LegacyConfig {
             try {
                 migrateOldJson(dir, json);
             } catch (Exception e) {
-                EffectificationLogger.error("Could not convert " + json + ": " + e.getMessage(), e);
+                EffectificationLogger.error("Could not convert config/effectification/" + OLD_JSON + " (Effectification"
+                    + " 1.x): " + EffectificationConfig.reason(e) + ". Move its mappings to static_mappings.json by hand");
             }
         }
     }
@@ -92,7 +94,7 @@ public final class LegacyConfig {
         List<String> problems = new ArrayList<>();
         parseToml(text, tables, debug, problems);
         for (String p : problems) {
-            EffectificationLogger.warn("Converting " + TOML + ": " + p);
+            EffectificationLogger.warn("config/effectification/" + TOML + ", " + p);
         }
 
         List<EffectMappingEntry> statics = entries(tables.get("staticMappings"), "staticMappings");
@@ -107,8 +109,9 @@ public final class LegacyConfig {
             }
         }
         if (statics.isEmpty() && allDynamics.isEmpty() && TOML_HAS_MAPPINGS.matcher(text).find()) {
-            EffectificationLogger.warn(toml + " seems to hold mappings, but none of them could be read; it is left"
-                + " as it is. Move its mappings to config/effectification/ by hand (see the mod page).");
+            EffectificationLogger.error("config/effectification/" + TOML + " (Effectification 2.0) has mappings, but"
+                + " none of them could be read; it is left as it is. Move its mappings to static_mappings.json and"
+                + " mappings/*.json by hand");
             return;
         }
 
@@ -125,17 +128,20 @@ public final class LegacyConfig {
             ok &= EffectificationConfig.writeSettings(dir, parsed);
         }
         if (!ok) {
-            EffectificationLogger.error("Could not finish converting " + toml + " (Effectification 2.0), see the"
-                + " warnings above; it is left in place and the conversion is tried again at the next start.");
+            EffectificationLogger.error("Could not finish converting config/effectification/" + TOML
+                + " (Effectification 2.0), see the warnings above. It is left in place and converted again at the next"
+                + " start");
             return;
         }
         Files.move(toml, toml.resolveSibling(TOML + ".old"), StandardCopyOption.REPLACE_EXISTING);
-        EffectificationLogger.summary("Converted " + toml.getFileName() + " (Effectification 2.0): " + statics.size()
-            + " static mappings to " + EffectificationConfig.STATIC_FILE + ", " + dynamics.size()
-            + " dynamic mappings to " + EffectificationConfig.MAPPINGS_DIR + "/" + CONVERTED + " (" + defaults
-            + " old built-in ones left out: the mod's data pack has them)"
-            + (problems.isEmpty() ? "" : "; " + problems.size() + " parts of it could not be read (see the warnings)")
-            + ". The old file is now " + TOML + ".old.");
+        List<String> parts = new ArrayList<>();
+        if (!statics.isEmpty()) parts.add(statics.size() + " static mappings to " + EffectificationConfig.STATIC_FILE);
+        if (!dynamics.isEmpty()) parts.add(dynamics.size() + " mappings to " + EffectificationConfig.MAPPINGS_DIR + "/"
+            + CONVERTED);
+        if (defaults > 0) parts.add(defaults + " old built-in mappings left out (the mod has them)");
+        if (!problems.isEmpty()) parts.add(problems.size() + " parts could not be read - see above");
+        EffectificationLogger.summary("Converted config/effectification/" + TOML + " (Effectification 2.0)"
+            + (parts.isEmpty() ? "" : ": " + String.join(", ", parts)) + ". The old file is now " + TOML + ".old");
     }
 
     private static void migrateOldJson(Path dir, Path json) throws IOException {
@@ -149,8 +155,8 @@ public final class LegacyConfig {
         for (JsonElement e : list) {
             index++;
             if (!e.isJsonObject()) {
-                EffectificationLogger.warn("Converting " + OLD_JSON + ": mapping " + index + " is not a JSON object:"
-                    + " skipped");
+                EffectificationLogger.warn("config/effectification/" + OLD_JSON + ", mapping " + index + " is not a JSON"
+                    + " object: skipped");
                 continue;
             }
             JsonObject o = e.getAsJsonObject();
@@ -165,8 +171,8 @@ public final class LegacyConfig {
             }
             EffectMappingEntry entry = entry(table);
             if (entry.getSourceEffect().isEmpty() || entry.getTargetEffect().isEmpty()) {
-                EffectificationLogger.warn("Converting " + OLD_JSON + ": mapping " + index + " has no "
-                    + (entry.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + ": skipped");
+                EffectificationLogger.warn("config/effectification/" + OLD_JSON + ", mapping " + index + " has no \""
+                    + (entry.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + "\": skipped");
             } else if (entry.isWildcard() && isOldDefault(entry)) {
                 defaults++; // a pattern cannot work as a static mapping, and the mod's data pack has it
             } else {
@@ -175,15 +181,17 @@ public final class LegacyConfig {
         }
         boolean ok = statics.isEmpty() || merge(dir.resolve(EffectificationConfig.STATIC_FILE), statics, json);
         if (!ok) {
-            EffectificationLogger.error("Could not finish converting " + json + " (Effectification 1.x), see the"
-                + " warnings above; it is left in place and the conversion is tried again at the next start.");
+            EffectificationLogger.error("Could not finish converting config/effectification/" + OLD_JSON
+                + " (Effectification 1.x), see the warnings above. It is left in place and converted again at the next"
+                + " start");
             return;
         }
         Files.move(json, json.resolveSibling(OLD_JSON + ".old"), StandardCopyOption.REPLACE_EXISTING);
-        EffectificationLogger.summary("Converted " + OLD_JSON + " (Effectification 1.x): " + statics.size()
-            + " mappings to " + EffectificationConfig.STATIC_FILE
-            + (defaults > 0 ? " (" + defaults + " old built-in patterns left out: the mod's data pack has them)" : "")
-            + ". The old file is now " + OLD_JSON + ".old.");
+        List<String> parts = new ArrayList<>();
+        if (!statics.isEmpty()) parts.add(statics.size() + " static mappings to " + EffectificationConfig.STATIC_FILE);
+        if (defaults > 0) parts.add(defaults + " old built-in mappings left out (the mod has them)");
+        EffectificationLogger.summary("Converted config/effectification/" + OLD_JSON + " (Effectification 1.x)"
+            + (parts.isEmpty() ? "" : ": " + String.join(", ", parts)) + ". The old file is now " + OLD_JSON + ".old");
     }
 
     /**
@@ -215,9 +223,9 @@ public final class LegacyConfig {
                 if (seen.add(key(m))) added.add(m);
             }
             if (!existing.isEmpty()) {
-                EffectificationLogger.warn(file + " already has mappings: " + added.size() + " of the "
-                    + mappings.size() + " mappings of " + from.getFileName() + " are added at its end ("
-                    + (mappings.size() - added.size()) + " it already has are not)");
+                int already = mappings.size() - added.size();
+                EffectificationLogger.info(file.getFileName() + " already had mappings: added " + added.size()
+                    + " from " + from.getFileName() + (already > 0 ? ", " + already + " were already there" : ""));
             }
             if (added.isEmpty()) return true;
             JsonArray list = root.has("mappings") ? root.getAsJsonArray("mappings") : new JsonArray();
@@ -226,8 +234,8 @@ public final class LegacyConfig {
             EffectificationConfig.writeJson(file, root);
             return true;
         } catch (IOException | RuntimeException e) {
-            EffectificationLogger.warn("Could not add the mappings of " + from.getFileName() + " to " + file + ": "
-                + e.getMessage());
+            EffectificationLogger.warn("Could not add the mappings of " + from.getFileName() + " to "
+                + EffectificationConfig.display(file) + ": " + EffectificationConfig.reason(e));
             return false;
         }
     }
@@ -270,8 +278,8 @@ public final class LegacyConfig {
             index++;
             EffectMappingEntry e = entry(t);
             if (e.getSourceEffect().isEmpty() || e.getTargetEffect().isEmpty()) {
-                EffectificationLogger.warn("Converting " + TOML + ": " + name + " entry " + index + " has no "
-                    + (e.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + ": skipped");
+                EffectificationLogger.warn("config/effectification/" + TOML + ", " + name + " entry " + index
+                    + " has no \"" + (e.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + "\": skipped");
             } else {
                 out.add(e);
             }
