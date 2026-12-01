@@ -53,14 +53,13 @@ public final class EffectificationPayloadHandler {
     private static final String MAPPINGS_DIR = "effectification/mappings";
     private static final String GUI_DATAPACK_NAME = "effectification_gui";
 
-    // Current resource manager, updated on datapack sync
-    public static volatile ResourceManager currentResourceManager;
-
     // Client-bound payload callbacks — set by EffectificationClientGuiSetup (client only)
     public static volatile Consumer<OpenGuiPayload> onOpenGui;
     public static volatile Consumer<MappingFilesListPayload> onMappingFilesList;
     public static volatile Consumer<MappingFileContentPayload> onMappingFileContent;
     public static volatile Consumer<EffectsListPayload> onEffectsList;
+    // The answer to a save or delete request; the client setup delivers it to MappingsScreen.deliverFileResult
+    public static volatile Consumer<MappingFileResultPayload> onMappingFileResult;
 
     private EffectificationPayloadHandler() {}
 
@@ -71,7 +70,8 @@ public final class EffectificationPayloadHandler {
     @SubscribeEvent
     public static void register(final RegisterPayloadHandlersEvent event) {
         // 2: mapping files travel compressed, and the server sends its mappings to the clients
-        final var registrar = event.registrar(Effectification.MOD_ID).versioned("2");
+        // 3: save/delete requests are answered with MappingFileResultPayload
+        final var registrar = event.registrar(Effectification.MOD_ID).versioned("3");
 
         // ── Server → Client ────────────────────────────────────────────
         // The no-op / callback approach: the actual client logic is wired
@@ -130,6 +130,16 @@ public final class EffectificationPayloadHandler {
             )
         );
 
+        registrar.playToClient(
+            MappingFileResultPayload.ID,
+            MappingFileResultPayload.CODEC,
+            (payload, context) -> {
+                if (onMappingFileResult != null) {
+                    context.enqueueWork(() -> onMappingFileResult.accept(payload));
+                }
+            }
+        );
+
         registrar.playToServer(
             RequestEffectsListPayload.ID,
             RequestEffectsListPayload.CODEC,
@@ -175,7 +185,7 @@ public final class EffectificationPayloadHandler {
             MinecraftServer server = context.player().level().getServer();
             if (server == null) return;
 
-            ResourceManager rm = currentResourceManager;
+            ResourceManager rm = server.getResourceManager();
             if (rm == null) return;
 
             // Keyed by mapping file id ("namespace/name.json") so a file saved
@@ -183,7 +193,7 @@ public final class EffectificationPayloadHandler {
             Map<String, MappingFileEntry> byId = new LinkedHashMap<>();
 
             // World datapack — editable, and wins over built-in resources.
-            for (String id : listWorldFileIds(server)) {
+            for (String id : MappingFileService.listWorldFileIds(server)) {
                 byId.put(id, new MappingFileEntry(id, true));
             }
 
@@ -246,7 +256,7 @@ public final class EffectificationPayloadHandler {
             String id = MappingFileNames.toValidId(payload.fileName());
             if (id == null) {
                 EffectificationLogger.warn(
-                    "Rejected mapping file id: " + payload.fileName()
+                    "Rejected mapping file id: " + PayloadLimits.sanitize(payload.fileName())
                 );
                 return;
             }
@@ -256,7 +266,7 @@ public final class EffectificationPayloadHandler {
             // built-in resource, so it must be what the GUI shows.
             MinecraftServer server = context.player().level().getServer();
             if (server != null) {
-                Path filePath = getWorldFilePath(server, id);
+                Path filePath = MappingFileService.worldFilePath(server, id);
                 if (Files.isRegularFile(filePath)) {
                     try {
                         content = Files.readString(
@@ -272,7 +282,8 @@ public final class EffectificationPayloadHandler {
             }
 
             // Fall back to datapack resources (built-in, read-only files)
-            if (content == null && currentResourceManager != null) {
+            ResourceManager rm = server == null ? null : server.getResourceManager();
+            if (content == null && rm != null) {
                 //? if >=1.21 {
                 ResourceLocation resId = ResourceLocation.fromNamespaceAndPath(
                 //?} else {
@@ -282,7 +293,7 @@ public final class EffectificationPayloadHandler {
                     MAPPINGS_DIR + "/" + MappingFileNames.fileNameOf(id)
                 );
                 try {
-                    Resource res = currentResourceManager
+                    Resource res = rm
                         .getResource(resId)
                         .orElse(null);
                     if (res != null) {
@@ -327,68 +338,10 @@ public final class EffectificationPayloadHandler {
         final IPayloadContext context
     ) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer gateSender)
-                    || !dev.utherhel.effectification.network.AdminGate.isAllowed(gateSender)) {
-                return;
-            }
-            MinecraftServer server = context.player().level().getServer();
-            if (server == null) return;
-
-            String id = MappingFileNames.toValidId(payload.fileName());
-            if (id == null) {
-                EffectificationLogger.warn(
-                    "Rejected mapping file id: " + payload.fileName()
-                );
-                if (context.player() instanceof ServerPlayer player) {
-                    player.sendSystemMessage(
-                        Component.translatable(
-                            "command.effectification.gui.invalid_name",
-                            String.valueOf(payload.fileName())
-                        ),
-                        false
-                    );
-                }
-                return;
-            }
-
-            Path filePath = getWorldFilePath(server, id);
-            try {
-                // Validate that the content is well-formed JSON before writing
-                JsonObject json = JsonParser.parseString(
-                    payload.jsonContent()
-                ).getAsJsonObject();
-
-                Files.createDirectories(filePath.getParent());
-                ensureWorldDatapackMeta(server);
-                Files.writeString(
-                    filePath,
-                    GSON.toJson(json),
-                    StandardCharsets.UTF_8
-                );
-
-                EffectificationLogger.info("Saved mapping file: " + id);
-
-                // Reload mappings so changes take effect immediately
-                ResourceManager rm = currentResourceManager;
-                if (rm != null) {
-                    MappingLoader.load(rm);
-                }
-
-                // Notify the player
-                if (context.player() instanceof ServerPlayer player) {
-                    player.sendSystemMessage(
-                        Component.translatable(
-                            "command.effectification.gui.saved",
-                            id
-                        ),
-                        false
-                    );
-                }
-            } catch (Exception e) {
-                EffectificationLogger.warn(
-                    "Failed to save mapping file " + id + ": " + e.getMessage()
-                );
-            }
+            if (!(context.player() instanceof ServerPlayer player)) return;
+            // answered also when refused, so the editor can tell the player
+            context.reply(MappingFileService.save(
+                player.level().getServer(), player, payload.fileName(), payload.jsonContent()));
         });
     }
 
@@ -399,132 +352,9 @@ public final class EffectificationPayloadHandler {
         final IPayloadContext context
     ) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer gateSender)
-                    || !dev.utherhel.effectification.network.AdminGate.isAllowed(gateSender)) {
-                return;
-            }
-            MinecraftServer server = context.player().level().getServer();
-            if (server == null) return;
-
-            String id = MappingFileNames.toValidId(payload.fileName());
-            if (id == null) {
-                EffectificationLogger.warn(
-                    "Rejected mapping file id: " + payload.fileName()
-                );
-                return;
-            }
-
-            Path filePath = getWorldFilePath(server, id);
-            try {
-                boolean deleted = Files.deleteIfExists(filePath);
-                if (deleted) {
-                    EffectificationLogger.info("Deleted mapping file: " + id);
-
-                    // Reload mappings
-                    ResourceManager rm = currentResourceManager;
-                    if (rm != null) {
-                        MappingLoader.load(rm);
-                    }
-
-                    // Notify the player
-                    if (context.player() instanceof ServerPlayer player) {
-                        player.sendSystemMessage(
-                            Component.translatable(
-                                "command.effectification.gui.deleted",
-                                id
-                            ),
-                            false
-                        );
-                    }
-                }
-            } catch (IOException e) {
-                EffectificationLogger.warn(
-                    "Failed to delete mapping file " +
-                        id +
-                        ": " +
-                        e.getMessage()
-                );
-            }
+            if (!(context.player() instanceof ServerPlayer player)) return;
+            context.reply(MappingFileService.delete(player.level().getServer(), player, payload.fileName()));
         });
-    }
-
-    // ── Helpers ─────────────────────────────────────────────────────────
-
-    /^*
-     * Root of the world datapack that holds every GUI-authored mapping file.
-     * <p>
-     * Path: {@code <world>/datapacks/effectification_gui/}
-     ^/
-    private static Path getWorldDatapackRoot(MinecraftServer server) {
-        return server
-            .getWorldPath(LevelResource.ROOT)
-            .resolve("datapacks/" + GUI_DATAPACK_NAME);
-    }
-
-    /^*
-     * Resolves a mapping file id to its path inside the world datapack.
-     * <p>
-     * Writing under the id's own namespace is what makes an override work: a
-     * file at {@code data/<ns>/effectification/mappings/<name>.json} shadows
-     * the built-in resource with the same id, because world datapacks load
-     * after mod-provided ones.
-     ^/
-    private static Path getWorldFilePath(MinecraftServer server, String id) {
-        return getWorldDatapackRoot(server)
-            .resolve("data")
-            .resolve(MappingFileNames.namespaceOf(id))
-            .resolve(MAPPINGS_DIR)
-            .resolve(MappingFileNames.fileNameOf(id));
-    }
-
-    /^* Lists the mapping file ids present in the world datapack. ^/
-    private static List<String> listWorldFileIds(MinecraftServer server) {
-        Path dataDir = getWorldDatapackRoot(server).resolve("data");
-        if (!Files.isDirectory(dataDir)) return List.of();
-
-        List<String> ids = new ArrayList<>();
-        try (var namespaces = Files.list(dataDir)) {
-            for (Path nsDir : namespaces.toList()) {
-                if (!Files.isDirectory(nsDir)) continue;
-                String namespace = nsDir.getFileName().toString();
-                Path mappingsDir = nsDir.resolve(MAPPINGS_DIR);
-                if (!Files.isDirectory(mappingsDir)) continue;
-
-                try (var stream = Files.list(mappingsDir)) {
-                    stream
-                        .filter(Files::isRegularFile)
-                        .map(p -> p.getFileName().toString())
-                        .filter(MappingFileNames::isValidFileName)
-                        .forEach(name ->
-                            ids.add(MappingFileNames.id(namespace, name))
-                        );
-                }
-            }
-        } catch (IOException e) {
-            EffectificationLogger.warn(
-                "Failed to list world datapack mappings: " + e.getMessage()
-            );
-        }
-        return ids;
-    }
-
-    /^*
-     * Writes {@code pack.mcmeta} for the world datapack if it is missing.
-     * Without it the folder is not a datapack at all and nothing the GUI saves
-     * would ever be loaded.
-     ^/
-    private static void ensureWorldDatapackMeta(MinecraftServer server)
-        throws IOException {
-        Path meta = getWorldDatapackRoot(server).resolve("pack.mcmeta");
-        if (Files.exists(meta)) return;
-
-        Files.createDirectories(meta.getParent());
-        JsonObject pack = dev.utherhel.effectification.gui.DatapackMeta.worldPack(
-            "Effectification GUI mappings"
-        );
-        JsonObject root = new JsonObject();
-        root.add("pack", pack);
-        Files.writeString(meta, GSON.toJson(root), StandardCharsets.UTF_8);
     }
 }
 *///?}

@@ -66,13 +66,15 @@ public final class EffectificationFabricCommand {
                 .then(literal("gui")
                     .executes(ctx -> {
                         ServerPlayer player = ctx.getSource().getPlayer();
-                        if (player != null) {
-                            FriendlyByteBuf buf = PacketByteBufs.create();
-                            new OpenGuiPayload().encode(buf);
-                            ServerPlayNetworking.send(player, OpenGuiPayload.ID, buf);
+                        if (player == null) {
+                            ctx.getSource().sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                            return 1;
                         }
+                        FriendlyByteBuf buf = PacketByteBufs.create();
+                        new OpenGuiPayload().encode(buf);
+                        ServerPlayNetworking.send(player, OpenGuiPayload.ID, buf);
                         ctx.getSource().sendSuccess(() ->
-                            Component.translatable("command.effectification.gui.opening"), true);
+                            Component.translatable("command.effectification.gui.opening"), false);
                         return 1;
                     }))
         );

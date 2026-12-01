@@ -5,6 +5,7 @@ package dev.utherhel.effectification.forge.network;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -12,6 +13,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlerEvent;
+import net.neoforged.neoforge.network.handling.IPlayPayloadHandler;
 import net.neoforged.neoforge.network.registration.IPayloadRegistrar;
 
 // The part of Forge's SimpleChannel that the Forge payload handler uses, over NeoForge 20.4 payloads:
@@ -35,8 +37,20 @@ public final class SimpleChannel {
         Function<FriendlyByteBuf, T> decoder,
         BiConsumer<T, Supplier<NetworkEvent.Context>> handler
     ) {
+        registerMessage(index, type, encoder, decoder, handler, Optional.empty());
+    }
+
+    // With a direction the message only gets a handler on its receiving side (playToClient / playToServer)
+    public <T> void registerMessage(
+        int index,
+        Class<T> type,
+        BiConsumer<T, FriendlyByteBuf> encoder,
+        Function<FriendlyByteBuf, T> decoder,
+        BiConsumer<T, Supplier<NetworkEvent.Context>> handler,
+        Optional<NetworkDirection> direction
+    ) {
         ResourceLocation id = new ResourceLocation(name.getNamespace(), name.getPath() + "/" + index);
-        Message<T> message = new Message<>(id, encoder, decoder, handler);
+        Message<T> message = new Message<>(id, encoder, decoder, handler, direction.orElse(null));
         messages.add(message);
         byType.put(type, message);
     }
@@ -80,15 +94,20 @@ public final class SimpleChannel {
         ResourceLocation id,
         BiConsumer<T, FriendlyByteBuf> encoder,
         Function<FriendlyByteBuf, T> decoder,
-        BiConsumer<T, Supplier<NetworkEvent.Context>> handler
+        BiConsumer<T, Supplier<NetworkEvent.Context>> handler,
+        NetworkDirection direction
     ) {
         void register(IPayloadRegistrar registrar) {
+            IPlayPayloadHandler<Packet<T>> play = (packet, context) -> {
+                NetworkEvent.Context ctx = new NetworkEvent.Context(context);
+                handler.accept(packet.value(), () -> ctx);
+            };
             registrar.<Packet<T>>play(
                 id,
                 buf -> new Packet<>(this, decoder.apply(buf)),
-                (packet, context) -> {
-                    NetworkEvent.Context ctx = new NetworkEvent.Context(context);
-                    handler.accept(packet.value(), () -> ctx);
+                handlers -> {
+                    if (direction != NetworkDirection.PLAY_TO_SERVER) handlers.client(play);
+                    if (direction != NetworkDirection.PLAY_TO_CLIENT) handlers.server(play);
                 }
             );
         }

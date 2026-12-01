@@ -19,6 +19,9 @@ public final class AdminGate {
     /** Game master level (2), the level of {@code /gamerule} and similar commands. */
     public static final int PERMISSION_LEVEL = 2;
 
+    private static final long WARN_INTERVAL_NANOS = 30L * 1_000_000_000L;
+    private static final java.util.Map<java.util.UUID, Long> LAST_WARNING = new java.util.concurrent.ConcurrentHashMap<>();
+
     private AdminGate() {
     }
 
@@ -29,8 +32,18 @@ public final class AdminGate {
         if (isOperator(player)) {
             return true;
         }
-        EffectificationLogger.warn("Ignoring mapping editor request from " + player.getName().getString()
-            + ": operator permission level " + PERMISSION_LEVEL + " required");
+        // a client can send these packets in a loop: warn at most once per WARN_INTERVAL per player
+        long now = System.nanoTime();
+        Long last = LAST_WARNING.get(player.getUUID());
+        if (last == null || now - last >= WARN_INTERVAL_NANOS) {
+            if (LAST_WARNING.size() > 1024) {
+                LAST_WARNING.clear();
+            }
+            LAST_WARNING.put(player.getUUID(), now);
+            EffectificationLogger.warn("Ignoring mapping editor request from "
+                + PayloadLimits.sanitize(player.getName().getString())
+                + ": operator permission level " + PERMISSION_LEVEL + " required");
+        }
         return false;
     }
 

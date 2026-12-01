@@ -41,7 +41,7 @@ public record SaveMappingFilePayload(String fileName, String jsonContent) implem
     *///?}
 
     public static SaveMappingFilePayload decode(FriendlyByteBuf buf) {
-        return new SaveMappingFilePayload(buf.readUtf(), JsonText.read(buf));
+        return new SaveMappingFilePayload(buf.readUtf(PayloadLimits.MAX_FILE_ID), JsonText.readFromClient(buf));
     }
 
     public void encode(FriendlyByteBuf buf) {

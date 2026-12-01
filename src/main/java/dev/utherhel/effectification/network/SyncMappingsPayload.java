@@ -43,7 +43,32 @@ public record SyncMappingsPayload(String token, String jsonContent) implements C
     *///?}
 
     public static SyncMappingsPayload decode(FriendlyByteBuf buf) {
-        return new SyncMappingsPayload(buf.readUtf(), JsonText.read(buf));
+        return new SyncMappingsPayload(buf.readUtf(PayloadLimits.MAX_TOKEN), JsonText.read(buf));
+    }
+
+    private static volatile String checkedToken;
+    private static volatile boolean checkedFits = true;
+
+    /**
+     * Whether this payload fits into one packet to a client (see {@link JsonText#MAX_COMPRESSED_TO_CLIENT}). Checked
+     * once per load of the mappings; a payload that does not fit is logged once and must not be sent, since the client
+     * would be disconnected.
+     */
+    public boolean fitsInPacket() {
+        String key = this.token + ":" + this.jsonContent.length();
+        if (key.equals(checkedToken)) {
+            return checkedFits;
+        }
+        int size = JsonText.compress(this.jsonContent).length;
+        boolean fits = size <= JsonText.MAX_COMPRESSED_TO_CLIENT;
+        if (!fits) {
+            dev.utherhel.effectification.EffectificationLogger.error("The mappings are too large to send to the players ("
+                + size + " bytes compressed, at most " + JsonText.MAX_COMPRESSED_TO_CLIENT
+                + "): clients keep their own mappings until the server's fit");
+        }
+        checkedFits = fits;
+        checkedToken = key;
+        return fits;
     }
 
     public void encode(FriendlyByteBuf buf) {

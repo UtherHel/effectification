@@ -43,10 +43,10 @@ public record EffectsListPayload(List<String> effects) implements CustomPacketPa
     *///?}
 
     public static EffectsListPayload decode(FriendlyByteBuf buf) {
-        int size = buf.readVarInt();
-        List<String> effectIds = new ArrayList<>(size);
+        int size = PayloadLimits.readListSize(buf, PayloadLimits.MAX_EFFECTS, 1);
+        List<String> effectIds = new ArrayList<>(PayloadLimits.initialCapacity(size));
         for (int i = 0; i < size; i++) {
-            effectIds.add(buf.readUtf());
+            effectIds.add(buf.readUtf(PayloadLimits.MAX_EFFECT_ID));
         }
         return new EffectsListPayload(effectIds);
     }
