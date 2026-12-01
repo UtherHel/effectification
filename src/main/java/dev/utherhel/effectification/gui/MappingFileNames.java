@@ -30,6 +30,16 @@ public final class MappingFileNames {
     /** Longest accepted bare name, so the resulting path stays sane. */
     public static final int MAX_NAME_LENGTH = 48;
 
+    /** Longest accepted namespace. */
+    public static final int MAX_NAMESPACE_LENGTH = 64;
+
+    /** Names Windows keeps for devices: a file or folder called so (with any extension) cannot be created there. */
+    private static final java.util.Set<String> WINDOWS_DEVICES = java.util.Set.of(
+        "con", "prn", "aux", "nul",
+        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"
+    );
+
     private MappingFileNames() {}
 
     // ── Character rules ───────────────────────────────────────────────────
@@ -66,7 +76,19 @@ public final class MappingFileNames {
         for (int i = 0; i < name.length(); i++) {
             if (!isNameCharValid(name.charAt(i))) return false;
         }
-        return true;
+        return !isWindowsDeviceName(name);
+    }
+
+    /**
+     * True for a name Windows keeps for a device ({@code con}, {@code nul}, {@code aux}, {@code prn},
+     * {@code com1}-{@code com9}, {@code lpt1}-{@code lpt9}), also with an extension such as {@code nul.json}: such a
+     * file or folder cannot be created on Windows.
+     */
+    public static boolean isWindowsDeviceName(String name) {
+        if (name == null) return false;
+        int dot = name.indexOf('.');
+        String base = (dot < 0 ? name : name.substring(0, dot)).trim().toLowerCase(Locale.ROOT);
+        return WINDOWS_DEVICES.contains(base);
     }
 
     /** Validates a file name including its {@code .json} extension. */
@@ -79,13 +101,22 @@ public final class MappingFileNames {
 
     /** A namespace may contain dots, but not start or end with one: {@code ".."} would leave the data folder. */
     public static boolean isValidNamespace(String namespace) {
-        if (namespace == null || namespace.isEmpty()) return false;
+        if (namespace == null || namespace.isEmpty() || namespace.length() > MAX_NAMESPACE_LENGTH) return false;
         if (namespace.charAt(0) == '.' || namespace.charAt(namespace.length() - 1) == '.') return false;
         for (int i = 0; i < namespace.length(); i++) {
             char c = namespace.charAt(i);
             if (!isNameCharValid(c) && c != '.') return false;
         }
-        return true;
+        return !isWindowsDeviceName(namespace);
+    }
+
+    /**
+     * Whether a folder found under {@code data/} while listing the world datapack is a namespace whose mapping files
+     * may be listed and opened: the same rules as {@link #isValidNamespace}. Folders that fail it (upper case, too
+     * long, a device name, ...) are skipped, since Minecraft would not load their files either.
+     */
+    public static boolean isListableNamespaceDir(String folderName) {
+        return isValidNamespace(folderName);
     }
 
     /**
