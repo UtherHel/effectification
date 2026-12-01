@@ -3,7 +3,6 @@ package dev.utherhel.effectification.config;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import dev.utherhel.effectification.EffectificationLogger;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,16 +10,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Moves the settings of Effectification 2.0 ({@code config/effectification/effectification.toml}, written by Fzzy
  * Config) and 1.x ({@code config/effectification/effect_mappings.json}) to the files of 2.1, once, when the game
  * starts: the static mappings to {@code static_mappings.json}, the dynamic ones to {@code mappings/converted.json} (the
  * old built-in mappings are left out: the mod's data pack has them), the log level to {@code effectification.json}.
- * The old file is renamed to {@code <name>.old}.
+ * When one of these files already holds mappings, the converted ones are added to it, without the ones it already has.
+ * The old file is renamed to {@code <name>.old} only when everything was written; otherwise it stays, and the
+ * conversion is tried again at the next start (it adds nothing twice).
  */
 public final class LegacyConfig {
 
@@ -46,6 +51,17 @@ public final class LegacyConfig {
         {"valoria:bleeding", "majruszsdifficulty:bleeding, attributeslib:bleeding"},
     };
 
+    private static final Set<String> OLD_DEFAULT_KEYS = new HashSet<>();
+
+    static {
+        for (String[] d : OLD_DEFAULTS) OLD_DEFAULT_KEYS.add(key(new EffectMappingEntry(d[0], d[1])));
+    }
+
+    /** A non-empty list of static or dynamic mappings somewhere in the TOML text. */
+    private static final Pattern TOML_HAS_MAPPINGS = Pattern.compile(
+        "(?m)^\\s*\\[\\[\\s*[\"']?(static|dynamic)Mappings"
+            + "|(static|dynamic)Mappings[\"']?\\s*=\\s*\\[\\s*(#[^\\n]*\\s*)*[^\\]\\s#]");
+
     private LegacyConfig() {
     }
 
@@ -70,56 +86,73 @@ public final class LegacyConfig {
     }
 
     private static void migrateToml(Path dir, Path toml) throws IOException {
+        String text = EffectificationConfig.stripBom(Files.readString(toml, StandardCharsets.UTF_8));
         Map<String, List<Map<String, Object>>> tables = new LinkedHashMap<>();
         Map<String, Object> debug = new LinkedHashMap<>();
-        parseToml(Files.readString(toml, StandardCharsets.UTF_8), tables, debug);
+        List<String> problems = new ArrayList<>();
+        parseToml(text, tables, debug, problems);
+        for (String p : problems) {
+            EffectificationLogger.warn("Converting " + TOML + ": " + p);
+        }
 
-        List<EffectMappingEntry> statics = entries(tables.get("staticMappings"));
+        List<EffectMappingEntry> statics = entries(tables.get("staticMappings"), "staticMappings");
         List<EffectMappingEntry> dynamics = new ArrayList<>();
+        List<EffectMappingEntry> allDynamics = entries(tables.get("dynamicMappings"), "dynamicMappings");
         int defaults = 0;
-        for (EffectMappingEntry m : entries(tables.get("dynamicMappings"))) {
+        for (EffectMappingEntry m : allDynamics) {
             if (isOldDefault(m)) {
                 defaults++;
             } else {
                 dynamics.add(m);
             }
         }
+        if (statics.isEmpty() && allDynamics.isEmpty() && TOML_HAS_MAPPINGS.matcher(text).find()) {
+            EffectificationLogger.warn(toml + " seems to hold mappings, but none of them could be read; it is left"
+                + " as it is. Move its mappings to config/effectification/ by hand (see the mod page).");
+            return;
+        }
+
+        boolean ok = true;
         if (!statics.isEmpty()) {
-            Path file = dir.resolve(EffectificationConfig.STATIC_FILE);
-            if (Files.exists(file) && !EffectificationConfig.hasNoMappings(file)) {
-                EffectificationLogger.warn("Not converting the static mappings of " + toml + ": " + file + " exists");
-            } else {
-                EffectificationConfig.write(file, MappingFiles.toJson(statics));
-            }
+            ok &= merge(dir.resolve(EffectificationConfig.STATIC_FILE), statics, toml);
         }
         if (!dynamics.isEmpty()) {
-            Path file = dir.resolve(EffectificationConfig.MAPPINGS_DIR).resolve(CONVERTED);
-            if (Files.exists(file)) {
-                EffectificationLogger.warn("Not converting the dynamic mappings of " + toml + ": " + file + " exists");
-            } else {
-                EffectificationConfig.write(file, MappingFiles.toJson(dynamics));
-            }
+            ok &= merge(dir.resolve(EffectificationConfig.MAPPINGS_DIR).resolve(CONVERTED), dynamics, toml);
         }
         Object level = debug.get("logLevel");
         LogLevel parsed = level == null ? null : LogLevel.parse(level.toString());
         if (parsed != null && !Files.exists(dir.resolve(EffectificationConfig.SETTINGS_FILE))) {
-            EffectificationConfig.writeSettings(dir, parsed);
+            ok &= EffectificationConfig.writeSettings(dir, parsed);
+        }
+        if (!ok) {
+            EffectificationLogger.error("Could not finish converting " + toml + " (Effectification 2.0), see the"
+                + " warnings above; it is left in place and the conversion is tried again at the next start.");
+            return;
         }
         Files.move(toml, toml.resolveSibling(TOML + ".old"), StandardCopyOption.REPLACE_EXISTING);
         EffectificationLogger.summary("Converted " + toml.getFileName() + " (Effectification 2.0): " + statics.size()
             + " static mappings to " + EffectificationConfig.STATIC_FILE + ", " + dynamics.size()
             + " dynamic mappings to " + EffectificationConfig.MAPPINGS_DIR + "/" + CONVERTED + " (" + defaults
-            + " old built-in ones left out: the mod's data pack has them). The old file is now " + TOML + ".old.");
+            + " old built-in ones left out: the mod's data pack has them)"
+            + (problems.isEmpty() ? "" : "; " + problems.size() + " parts of it could not be read (see the warnings)")
+            + ". The old file is now " + TOML + ".old.");
     }
 
     private static void migrateOldJson(Path dir, Path json) throws IOException {
-        JsonElement root = JsonParser.parseString(Files.readString(json, StandardCharsets.UTF_8));
+        JsonElement root = EffectificationConfig.readJson(json);
         JsonArray list = root.isJsonArray() ? root.getAsJsonArray()
             : root.isJsonObject() && root.getAsJsonObject().has("mappings") ? root.getAsJsonObject().getAsJsonArray("mappings")
             : new JsonArray();
         List<EffectMappingEntry> statics = new ArrayList<>();
+        int defaults = 0;
+        int index = 0;
         for (JsonElement e : list) {
-            if (!e.isJsonObject()) continue;
+            index++;
+            if (!e.isJsonObject()) {
+                EffectificationLogger.warn("Converting " + OLD_JSON + ": mapping " + index + " is not a JSON object:"
+                    + " skipped");
+                continue;
+            }
             JsonObject o = e.getAsJsonObject();
             Map<String, Object> table = new LinkedHashMap<>();
             for (String key : o.keySet()) {
@@ -131,30 +164,117 @@ public final class LegacyConfig {
                 }
             }
             EffectMappingEntry entry = entry(table);
-            if (!entry.getSourceEffect().isEmpty() && !entry.getTargetEffect().isEmpty()) statics.add(entry);
+            if (entry.getSourceEffect().isEmpty() || entry.getTargetEffect().isEmpty()) {
+                EffectificationLogger.warn("Converting " + OLD_JSON + ": mapping " + index + " has no "
+                    + (entry.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + ": skipped");
+            } else if (entry.isWildcard() && isOldDefault(entry)) {
+                defaults++; // a pattern cannot work as a static mapping, and the mod's data pack has it
+            } else {
+                statics.add(entry);
+            }
         }
-        Path file = dir.resolve(EffectificationConfig.STATIC_FILE);
-        if (!statics.isEmpty() && (!Files.exists(file) || EffectificationConfig.hasNoMappings(file))) {
-            EffectificationConfig.write(file, MappingFiles.toJson(statics));
+        boolean ok = statics.isEmpty() || merge(dir.resolve(EffectificationConfig.STATIC_FILE), statics, json);
+        if (!ok) {
+            EffectificationLogger.error("Could not finish converting " + json + " (Effectification 1.x), see the"
+                + " warnings above; it is left in place and the conversion is tried again at the next start.");
+            return;
         }
         Files.move(json, json.resolveSibling(OLD_JSON + ".old"), StandardCopyOption.REPLACE_EXISTING);
         EffectificationLogger.summary("Converted " + OLD_JSON + " (Effectification 1.x): " + statics.size()
-            + " mappings to " + EffectificationConfig.STATIC_FILE + ".");
+            + " mappings to " + EffectificationConfig.STATIC_FILE
+            + (defaults > 0 ? " (" + defaults + " old built-in patterns left out: the mod's data pack has them)" : "")
+            + ". The old file is now " + OLD_JSON + ".old.");
     }
 
-    private static boolean isOldDefault(EffectMappingEntry m) {
-        for (String[] d : OLD_DEFAULTS) {
-            if (m.sameAs(new EffectMappingEntry(d[0], d[1]))) return true;
+    /**
+     * Writes {@code mappings} to the mapping file {@code file}: as the whole list when it has none yet, otherwise added
+     * at the end of its list, without the mappings it already has (compared with {@link #key}). False, with a warning,
+     * when the file could not be read or written.
+     */
+    private static boolean merge(Path file, List<EffectMappingEntry> mappings, Path from) {
+        try {
+            JsonObject root = null;
+            List<EffectMappingEntry> existing = List.of();
+            if (Files.exists(file)) {
+                JsonElement parsed = EffectificationConfig.readJson(file);
+                if (!parsed.isJsonObject()) {
+                    throw new IOException("it is not a JSON object like {\"mappings\": [...]}");
+                }
+                root = parsed.getAsJsonObject();
+                JsonElement list = root.get("mappings");
+                if (list != null && !list.isJsonArray()) {
+                    throw new IOException("its \"mappings\" is not a list");
+                }
+                existing = MappingFiles.parse(root, file.toString(), message -> {});
+            }
+            if (root == null) root = new JsonObject();
+            Set<String> seen = new HashSet<>();
+            for (EffectMappingEntry m : existing) seen.add(key(m));
+            List<EffectMappingEntry> added = new ArrayList<>();
+            for (EffectMappingEntry m : mappings) {
+                if (seen.add(key(m))) added.add(m);
+            }
+            if (!existing.isEmpty()) {
+                EffectificationLogger.warn(file + " already has mappings: " + added.size() + " of the "
+                    + mappings.size() + " mappings of " + from.getFileName() + " are added at its end ("
+                    + (mappings.size() - added.size()) + " it already has are not)");
+            }
+            if (added.isEmpty()) return true;
+            JsonArray list = root.has("mappings") ? root.getAsJsonArray("mappings") : new JsonArray();
+            list.addAll(MappingFiles.toJson(added).getAsJsonArray("mappings"));
+            root.add("mappings", list);
+            EffectificationConfig.writeJson(file, root);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            EffectificationLogger.warn("Could not add the mappings of " + from.getFileName() + " to " + file + ": "
+                + e.getMessage());
+            return false;
         }
-        return false;
     }
 
-    private static List<EffectMappingEntry> entries(List<Map<String, Object>> tables) {
+    /**
+     * What makes two mappings the same, whatever the spelling: the main pattern, the exceptions in any order, the
+     * targets in their order, the mode, the multiplier and the extra/discard tick effects in any order.
+     */
+    static String key(EffectMappingEntry m) {
+        return norm(m.getMainPattern()) + "|" + sorted(m.getExclusionPatterns()) + "|" + norm(m.getTargetEffects())
+            + "|" + m.getMode() + "|" + m.getAmplifierMultiplier() + "|" + sorted(m.getExtraApplyEffectTickList())
+            + "|" + sorted(m.getDiscardEffectTickList());
+    }
+
+    private static String norm(String s) {
+        return s.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static List<String> norm(List<String> values) {
+        List<String> out = new ArrayList<>();
+        for (String v : values) out.add(norm(v));
+        return out;
+    }
+
+    private static List<String> sorted(List<String> values) {
+        List<String> out = norm(values);
+        out.sort(null);
+        return out;
+    }
+
+    static boolean isOldDefault(EffectMappingEntry m) {
+        return OLD_DEFAULT_KEYS.contains(key(m));
+    }
+
+    private static List<EffectMappingEntry> entries(List<Map<String, Object>> tables, String name) {
         List<EffectMappingEntry> out = new ArrayList<>();
         if (tables == null) return out;
+        int index = 0;
         for (Map<String, Object> t : tables) {
+            index++;
             EffectMappingEntry e = entry(t);
-            if (!e.getSourceEffect().isEmpty() && !e.getTargetEffect().isEmpty()) out.add(e);
+            if (e.getSourceEffect().isEmpty() || e.getTargetEffect().isEmpty()) {
+                EffectificationLogger.warn("Converting " + TOML + ": " + name + " entry " + index + " has no "
+                    + (e.getSourceEffect().isEmpty() ? "sourceEffect" : "targetEffect") + ": skipped");
+            } else {
+                out.add(e);
+            }
         }
         return out;
     }
@@ -168,74 +288,321 @@ public final class LegacyConfig {
     }
 
     private static String str(Object o) {
+        if (o instanceof List<?> list) {
+            List<String> parts = new ArrayList<>();
+            for (Object item : list) parts.add(str(item));
+            return String.join(", ", parts);
+        }
         return o == null ? "" : o.toString();
     }
 
-    /**
-     * The part of TOML that Fzzy Config writes: {@code [table]}, {@code [[array.of.tables]]}, {@code key = value} with
-     * strings, numbers and booleans. Everything else (inline arrays such as {@code dynamicMappings = []}) is skipped.
-     */
     static void parseToml(String text, Map<String, List<Map<String, Object>>> tables, Map<String, Object> debug) {
-        Map<String, Object> current = null;
-        for (String raw : text.split("\\r?\\n")) {
-            String line = raw.trim();
-            if (line.isEmpty() || line.startsWith("#")) continue;
-            if (line.startsWith("[[") && line.endsWith("]]")) {
-                String name = line.substring(2, line.length() - 2).trim();
-                current = new LinkedHashMap<>();
-                tables.computeIfAbsent(name, k -> new ArrayList<>()).add(current);
-                continue;
-            }
-            if (line.startsWith("[") && line.endsWith("]")) {
-                String name = line.substring(1, line.length() - 1).trim();
-                current = name.equals("debug") ? debug : null;
-                continue;
-            }
-            int eq = line.indexOf('=');
-            if (eq <= 0 || current == null) continue;
-            String key = line.substring(0, eq).trim();
-            if (key.length() > 1 && (key.startsWith("\"") || key.startsWith("'"))) key = key.substring(1, key.length() - 1);
-            Object value = value(line.substring(eq + 1).trim());
-            if (value != null) current.put(key, value);
-        }
+        parseToml(text, tables, debug, new ArrayList<>());
     }
 
-    private static Object value(String v) {
-        if (v.startsWith("\"")) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 1; i < v.length(); i++) {
-                char c = v.charAt(i);
-                if (c == '"') return sb.toString();
-                if (c == '\\' && i + 1 < v.length()) {
-                    char n = v.charAt(++i);
-                    switch (n) {
-                        case 'n' -> sb.append('\n');
-                        case 't' -> sb.append('\t');
-                        case 'u' -> {
-                            if (i + 4 < v.length()) {
-                                sb.append((char) Integer.parseInt(v.substring(i + 1, i + 5), 16));
-                                i += 4;
-                            }
+    /**
+     * The part of TOML that Fzzy Config writes, and a little more: {@code [table]}, {@code [[array.of.tables]]},
+     * {@code key = value} (also dotted keys) with basic, literal and multi-line strings, numbers, booleans, arrays and
+     * inline tables, and {@code #} comments (also after a header or a value). {@code [[staticMappings]]} /
+     * {@code [[dynamicMappings]]} (by the last part of the header) and {@code staticMappings = [{...}, ...]} go to
+     * {@code tables}; the keys of {@code [debug]} to {@code debug}. Every part that could not be read is described in
+     * {@code problems} (with its line) and skipped.
+     */
+    static void parseToml(String text, Map<String, List<Map<String, Object>>> tables, Map<String, Object> debug,
+                          List<String> problems) {
+        new Toml(EffectificationConfig.stripBom(text), tables, debug, problems).document();
+    }
+
+    private static final class Toml {
+        private final String s;
+        private final Map<String, List<Map<String, Object>>> tables;
+        private final Map<String, Object> debug;
+        private final List<String> problems;
+        private int i;
+
+        Toml(String s, Map<String, List<Map<String, Object>>> tables, Map<String, Object> debug, List<String> problems) {
+            this.s = s;
+            this.tables = tables;
+            this.debug = debug;
+            this.problems = problems;
+        }
+
+        void document() {
+            Map<String, Object> current = new LinkedHashMap<>();
+            while (true) {
+                skipBlank(true);
+                if (i >= s.length()) return;
+                int start = i;
+                try {
+                    if (s.charAt(i) == '[') {
+                        boolean array = s.startsWith("[[", i);
+                        i += array ? 2 : 1;
+                        List<String> name = key();
+                        skipBlank(false);
+                        String close = array ? "]]" : "]";
+                        if (!s.startsWith(close, i)) throw error("expected " + close);
+                        i += close.length();
+                        endOfLine();
+                        String last = name.get(name.size() - 1);
+                        if (array) {
+                            current = new LinkedHashMap<>();
+                            tables.computeIfAbsent(last, k -> new ArrayList<>()).add(current);
+                        } else {
+                            current = last.equals("debug") ? debug : new LinkedHashMap<>();
                         }
-                        default -> sb.append(n);
+                    } else {
+                        List<String> key = key();
+                        skipBlank(false);
+                        if (i >= s.length() || s.charAt(i) != '=') throw error("expected =");
+                        i++;
+                        skipBlank(false);
+                        Object value = value();
+                        endOfLine();
+                        put(current, key, value);
                     }
+                } catch (IllegalStateException e) {
+                    problems.add("line " + line(start) + ": " + e.getMessage() + ", skipped");
+                    i = Math.max(i, start + 1);
+                    skipLine();
+                }
+            }
+        }
+
+        private void put(Map<String, Object> current, List<String> key, Object value) {
+            String last = key.get(key.size() - 1);
+            if ((last.equals("staticMappings") || last.equals("dynamicMappings")) && value instanceof List<?> list) {
+                List<Map<String, Object>> rows = tables.computeIfAbsent(last, k -> new ArrayList<>());
+                int index = 0;
+                for (Object item : list) {
+                    index++;
+                    if (item instanceof Map<?, ?> map) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        for (Map.Entry<?, ?> e : map.entrySet()) row.put(String.valueOf(e.getKey()), e.getValue());
+                        rows.add(row);
+                    } else {
+                        problems.add(last + " item " + index + " is not a table {...}, skipped");
+                    }
+                }
+            } else if (key.size() > 1 && key.get(0).equals("debug")) {
+                debug.put(last, value);
+            } else {
+                current.put(last, value);
+            }
+        }
+
+        private List<String> key() {
+            List<String> parts = new ArrayList<>();
+            while (true) {
+                skipBlank(false);
+                if (i >= s.length()) throw error("expected a key");
+                char c = s.charAt(i);
+                if (c == '"') {
+                    parts.add(basicString());
+                } else if (c == '\'') {
+                    parts.add(literalString());
+                } else {
+                    int start = i;
+                    while (i < s.length() && (Character.isLetterOrDigit(s.charAt(i)) || s.charAt(i) == '_'
+                        || s.charAt(i) == '-')) i++;
+                    if (i == start) throw error("expected a key, found '" + c + "'");
+                    parts.add(s.substring(start, i));
+                }
+                skipBlank(false);
+                if (i < s.length() && s.charAt(i) == '.') {
+                    i++;
+                } else {
+                    return parts;
+                }
+            }
+        }
+
+        private Object value() {
+            if (i >= s.length()) throw error("expected a value");
+            char c = s.charAt(i);
+            if (s.startsWith("\"\"\"", i)) return multilineString(true);
+            if (s.startsWith("'''", i)) return multilineString(false);
+            if (c == '"') return basicString();
+            if (c == '\'') return literalString();
+            if (c == '[') {
+                i++;
+                List<Object> list = new ArrayList<>();
+                while (true) {
+                    skipBlank(true);
+                    if (i >= s.length()) throw error("unclosed [");
+                    if (s.charAt(i) == ']') {
+                        i++;
+                        return list;
+                    }
+                    list.add(value());
+                    skipBlank(true);
+                    if (i < s.length() && s.charAt(i) == ',') {
+                        i++;
+                    } else if (i >= s.length() || s.charAt(i) != ']') {
+                        throw error("expected , or ] in a list");
+                    }
+                }
+            }
+            if (c == '{') {
+                i++;
+                Map<String, Object> table = new LinkedHashMap<>();
+                while (true) {
+                    skipBlank(true);
+                    if (i >= s.length()) throw error("unclosed {");
+                    if (s.charAt(i) == '}') {
+                        i++;
+                        return table;
+                    }
+                    List<String> key = key();
+                    skipBlank(false);
+                    if (i >= s.length() || s.charAt(i) != '=') throw error("expected = in a table");
+                    i++;
+                    skipBlank(false);
+                    table.put(key.get(key.size() - 1), value());
+                    skipBlank(true);
+                    if (i < s.length() && s.charAt(i) == ',') {
+                        i++;
+                    } else if (i >= s.length() || s.charAt(i) != '}') {
+                        throw error("expected , or } in a table");
+                    }
+                }
+            }
+            int start = i;
+            while (i < s.length() && ",]}#\r\n".indexOf(s.charAt(i)) < 0) i++;
+            String token = s.substring(start, i).trim();
+            if (token.isEmpty()) throw error("expected a value");
+            if (token.equals("true")) return Boolean.TRUE;
+            if (token.equals("false")) return Boolean.FALSE;
+            String number = token.replace("_", "");
+            try {
+                if (number.startsWith("0x")) return (double) Long.parseLong(number.substring(2), 16);
+                return Double.parseDouble(number);
+            } catch (NumberFormatException e) {
+                return token; // a date or something else: kept as text
+            }
+        }
+
+        private String basicString() {
+            i++; // "
+            StringBuilder sb = new StringBuilder();
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') return sb.toString();
+                if (c == '\n') throw error("unclosed string");
+                if (c == '\\') {
+                    escape(sb);
                 } else {
                     sb.append(c);
                 }
             }
-            return sb.toString();
+            throw error("unclosed string");
         }
-        if (v.startsWith("'")) {
-            int end = v.indexOf('\'', 1);
-            return end > 0 ? v.substring(1, end) : v.substring(1);
+
+        private String literalString() {
+            i++; // '
+            int end = s.indexOf('\'', i);
+            int newline = s.indexOf('\n', i);
+            if (end < 0 || (newline >= 0 && newline < end)) throw error("unclosed string");
+            String out = s.substring(i, end);
+            i = end + 1;
+            return out;
         }
-        String plain = v.contains("#") ? v.substring(0, v.indexOf('#')).trim() : v;
-        if (plain.equals("true")) return Boolean.TRUE;
-        if (plain.equals("false")) return Boolean.FALSE;
-        try {
-            return Double.parseDouble(plain.replace("_", ""));
-        } catch (NumberFormatException e) {
-            return null;
+
+        private String multilineString(boolean basic) {
+            String quote = basic ? "\"\"\"" : "'''";
+            i += 3;
+            if (s.startsWith("\r\n", i)) i += 2;
+            else if (i < s.length() && s.charAt(i) == '\n') i++;
+            StringBuilder sb = new StringBuilder();
+            while (i < s.length()) {
+                if (s.startsWith(quote, i)) {
+                    i += 3;
+                    // up to two more quotes right before the closing ones belong to the text
+                    for (int k = 0; k < 2 && i < s.length() && s.charAt(i) == quote.charAt(0); k++) {
+                        sb.append(s.charAt(i++));
+                    }
+                    return sb.toString();
+                }
+                char c = s.charAt(i++);
+                if (basic && c == '\\') {
+                    int save = i;
+                    while (i < s.length() && (s.charAt(i) == ' ' || s.charAt(i) == '\t')) i++;
+                    if (i < s.length() && (s.charAt(i) == '\n' || s.charAt(i) == '\r')) {
+                        // a line-ending backslash: the line end and the blanks after it are left out
+                        while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+                    } else {
+                        i = save;
+                        escape(sb);
+                    }
+                } else if (c != '\r') {
+                    sb.append(c);
+                }
+            }
+            throw error("unclosed " + quote + " string");
+        }
+
+        /** The escape after a backslash (already read). */
+        private void escape(StringBuilder sb) {
+            if (i >= s.length()) throw error("unclosed string");
+            char n = s.charAt(i++);
+            switch (n) {
+                case 'n' -> sb.append('\n');
+                case 't' -> sb.append('\t');
+                case 'r' -> sb.append('\r');
+                case 'b' -> sb.append('\b');
+                case 'f' -> sb.append('\f');
+                case 'u', 'U' -> {
+                    int length = n == 'u' ? 4 : 8;
+                    if (i + length > s.length()) throw error("bad \\" + n + " escape");
+                    try {
+                        sb.appendCodePoint(Integer.parseInt(s.substring(i, i + length), 16));
+                    } catch (IllegalArgumentException e) {
+                        throw error("bad \\" + n + " escape");
+                    }
+                    i += length;
+                }
+                default -> sb.append(n);
+            }
+        }
+
+        /** Spaces and tabs; with {@code lines} also line ends and comments. */
+        private void skipBlank(boolean lines) {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == ' ' || c == '\t') {
+                    i++;
+                } else if (lines && (c == '\n' || c == '\r')) {
+                    i++;
+                } else if (lines && c == '#') {
+                    skipLine();
+                } else {
+                    return;
+                }
+            }
+        }
+
+        /** Only blanks and a comment may follow a header or a value on its line. */
+        private void endOfLine() {
+            skipBlank(false);
+            if (i < s.length() && s.charAt(i) == '#') skipLine();
+            if (i < s.length() && s.charAt(i) != '\n' && s.charAt(i) != '\r') {
+                throw error("unexpected text '" + s.substring(i, Math.min(s.length(), i + 20)).trim() + "'");
+            }
+        }
+
+        private void skipLine() {
+            while (i < s.length() && s.charAt(i) != '\n') i++;
+        }
+
+        private int line(int index) {
+            int line = 1;
+            for (int k = 0; k < index && k < s.length(); k++) {
+                if (s.charAt(k) == '\n') line++;
+            }
+            return line;
+        }
+
+        private IllegalStateException error(String message) {
+            return new IllegalStateException(message);
         }
     }
 }

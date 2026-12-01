@@ -4,6 +4,7 @@ import com.google.gson.JsonParser;
 import dev.utherhel.effectification.Effectification;
 import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
+import dev.utherhel.effectification.config.EffectificationConfig;
 import dev.utherhel.effectification.config.MappingFiles;
 import dev.utherhel.effectification.network.SyncMappingsPayload;
 import java.util.List;
@@ -21,9 +22,6 @@ public final class MappingSync {
 
     /** Sends a payload to every player of the running server; set by the platform code. */
     public static volatile Consumer<SyncMappingsPayload> broadcaster = payload -> {};
-
-    /** Whether the mappings in use came from a remote server (and must go when leaving it). */
-    private static volatile boolean fromServer;
 
     private MappingSync() {
     }
@@ -49,23 +47,23 @@ public final class MappingSync {
         }
         List<EffectMappingEntry> mappings;
         try {
-            mappings = MappingFiles.parse(JsonParser.parseString(payload.jsonContent()), "the server's mappings",
+            mappings = MappingFiles.parse(
+                JsonParser.parseString(EffectificationConfig.stripBom(payload.jsonContent())), "the server's mappings",
                 EffectificationLogger::warn);
         } catch (RuntimeException e) {
             EffectificationLogger.warn("Could not read the mappings the server sent: " + e);
             return;
         }
-        fromServer = true;
         Effectification.setDynamicMappings(mappings);
         EffectificationLogger.info("Using the server's " + mappings.size() + " effect mappings");
     }
 
-    /** Client side: the connection to the server ended; its mappings no longer apply. */
+    /**
+     * Client side: the connection to the server ended; its mappings no longer apply. This is also the case when
+     * leaving a single player world: its integrated server ran in this game and its mappings must not stay in use in
+     * the menus or on the next server.
+     */
     public static void clear() {
-        if (!fromServer) {
-            return;
-        }
-        fromServer = false;
         Effectification.setDynamicMappings(List.of());
     }
 }

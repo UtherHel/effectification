@@ -8,12 +8,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.utherhel.effectification.EffectificationLogger;
 import java.io.IOException;
-import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -34,6 +37,14 @@ public final class EffectificationConfig {
 
     static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().setLenient().create();
 
+    /**
+     * The order of the files of {@code mappings/}: by file name in lower case (the same on every system), then by the
+     * exact name.
+     */
+    public static final Comparator<Path> FILE_ORDER = Comparator
+        .comparing((Path p) -> p.getFileName().toString().toLowerCase(Locale.ROOT))
+        .thenComparing(p -> p.getFileName().toString());
+
     private EffectificationConfig() {
     }
 
@@ -44,8 +55,8 @@ public final class EffectificationConfig {
             writeSettings(dir, LogLevel.WARNINGS);
             return LogLevel.WARNINGS;
         }
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            JsonElement root = JsonParser.parseReader(reader);
+        try {
+            JsonElement root = readJson(file);
             JsonElement level = root.isJsonObject() ? root.getAsJsonObject().get("logLevel") : null;
             if (level == null || level.isJsonNull()) {
                 return LogLevel.WARNINGS;
@@ -64,13 +75,14 @@ public final class EffectificationConfig {
         }
     }
 
-    static void writeSettings(Path dir, LogLevel level) {
+    /** Writes {@code effectification.json}; false (and a warning) when it could not be written. */
+    static boolean writeSettings(Path dir, LogLevel level) {
         JsonObject root = new JsonObject();
         root.addProperty("_comment", "logLevel: NONE, ERRORS, WARNINGS (also mistakes in mapping files) or ALL"
             + " (also every conversion, for troubleshooting). The mappings themselves are data-pack files, see the"
             + " mod page.");
         root.addProperty("logLevel", level.name());
-        write(dir.resolve(SETTINGS_FILE), root);
+        return write(dir.resolve(SETTINGS_FILE), root);
     }
 
     /** The static mappings; an empty file is written when there is none. */
@@ -87,34 +99,52 @@ public final class EffectificationConfig {
             return List.of();
         }
         String name = "config/effectification/" + STATIC_FILE;
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            return MappingFiles.parse(JsonParser.parseReader(reader), name, EffectificationLogger::warn);
+        try {
+            return MappingFiles.parse(readJson(file), name, EffectificationLogger::warn);
         } catch (Exception e) {
             EffectificationLogger.warn("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
             return List.of();
         }
     }
 
-    /** The mappings of {@code mappings/*.json}, file by file in name order. */
+    /** The mappings of {@code mappings/*.json}, file by file in {@link #FILE_ORDER}. */
     public static List<EffectMappingEntry> loadGlobal(Path dir, Consumer<String> problems) {
+        return loadGlobal(dir, problems, problems);
+    }
+
+    /**
+     * The mappings of {@code mappings/*.json}, file by file in {@link #FILE_ORDER}. {@code skipped}: a mapping or a
+     * whole file that could not be used; {@code warnings}: everything else worth telling (an unknown field, a file
+     * ending in {@code .JSON}, which is not read).
+     */
+    public static List<EffectMappingEntry> loadGlobal(Path dir, Consumer<String> skipped, Consumer<String> warnings) {
         Path folder = dir.resolve(MAPPINGS_DIR);
         List<EffectMappingEntry> out = new ArrayList<>();
         if (!Files.isDirectory(folder)) {
             return out;
         }
-        List<Path> files;
+        List<Path> files = new ArrayList<>();
         try (Stream<Path> list = Files.list(folder)) {
-            files = list.filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList();
-        } catch (IOException e) {
-            problems.accept("Could not list " + folder + ": " + e.getMessage());
+            for (Path p : (Iterable<Path>) list::iterator) {
+                String fileName = p.getFileName().toString();
+                if (fileName.endsWith(".json")) {
+                    files.add(p);
+                } else if (fileName.toLowerCase(Locale.ROOT).endsWith(".json")) {
+                    warnings.accept("config/effectification/" + MAPPINGS_DIR + "/" + fileName
+                        + " is not read: the extension must be .json in lower case");
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            skipped.accept("Could not list " + folder + ": " + e.getMessage());
             return out;
         }
+        files.sort(FILE_ORDER);
         for (Path file : files) {
             String name = "config/effectification/" + MAPPINGS_DIR + "/" + file.getFileName();
-            try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-                out.addAll(MappingFiles.parse(JsonParser.parseReader(reader), name, problems));
+            try {
+                out.addAll(MappingFiles.parse(readJson(file), name, skipped, warnings));
             } catch (Exception e) {
-                problems.accept("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
+                skipped.accept("Could not read " + name + " (is it valid JSON?): " + e.getMessage());
             }
         }
         return out;
@@ -122,8 +152,8 @@ public final class EffectificationConfig {
 
     /** Whether {@code file} holds no mappings (the empty file written at the first start). */
     static boolean hasNoMappings(Path file) {
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            JsonElement root = JsonParser.parseReader(reader);
+        try {
+            JsonElement root = readJson(file);
             JsonElement list = root.isJsonObject() ? root.getAsJsonObject().get("mappings") : null;
             return list == null || !list.isJsonArray() || list.getAsJsonArray().isEmpty();
         } catch (Exception e) {
@@ -131,12 +161,54 @@ public final class EffectificationConfig {
         }
     }
 
-    static void write(Path file, JsonObject root) {
+    /** {@code text} without a leading byte order mark (U+FEFF), which some editors put at the start of a file. */
+    public static String stripBom(String text) {
+        return text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
+    }
+
+    /** Reads a UTF-8 JSON file, with or without a byte order mark. */
+    public static JsonElement readJson(Path file) throws IOException {
+        return JsonParser.parseString(stripBom(Files.readString(file, StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * Writes {@code content} to {@code file} as UTF-8 with {@code \n} line ends, atomically where the file system
+     * allows it: into a temporary file in the same folder, then moved over {@code file}, so a crash or a full disk
+     * never leaves half a file. The folder is created when missing.
+     *
+     * @throws IOException when the file could not be written; {@code file} is then left as it was
+     */
+    public static void writeAtomically(Path file, String content) throws IOException {
+        Path target = file.toAbsolutePath();
+        Path parent = target.getParent();
+        Files.createDirectories(parent);
+        String text = content.replace("\r\n", "\n").replace('\r', '\n');
+        Path temp = Files.createTempFile(parent, "." + target.getFileName(), ".tmp");
         try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(root) + System.lineSeparator(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
+            Files.writeString(temp, text, StandardCharsets.UTF_8);
+            try {
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /** {@code root} as pretty JSON ending in a line end, written with {@link #writeAtomically}. */
+    public static void writeJson(Path file, JsonElement root) throws IOException {
+        writeAtomically(file, GSON.toJson(root) + "\n");
+    }
+
+    /** {@link #writeJson}, logging a warning instead of throwing; false when the file could not be written. */
+    static boolean write(Path file, JsonObject root) {
+        try {
+            writeJson(file, root);
+            return true;
+        } catch (IOException | RuntimeException e) {
             EffectificationLogger.warn("Could not write " + file + ": " + e.getMessage());
+            return false;
         }
     }
 }

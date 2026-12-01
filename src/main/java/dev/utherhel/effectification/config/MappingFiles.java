@@ -42,6 +42,16 @@ public final class MappingFiles {
      * mapping); a mapping with a problem is skipped, an unknown field is only reported.
      */
     public static List<EffectMappingEntry> parse(JsonElement root, String file, Consumer<String> problems) {
+        return parse(root, file, problems, problems);
+    }
+
+    /**
+     * {@link #parse(JsonElement, String, Consumer)} with the two kinds of problems apart: {@code skipped} gets the
+     * mappings (or the whole file) that could not be used, {@code warnings} the rest (an unknown field).
+     */
+    public static List<EffectMappingEntry> parse(JsonElement root, String file, Consumer<String> skipped,
+                                                 Consumer<String> warnings) {
+        Consumer<String> problems = skipped;
         List<EffectMappingEntry> out = new ArrayList<>();
         if (root == null || !root.isJsonObject()) {
             problems.accept(file + " is not a JSON object like {\"mappings\": [...]}: skipped");
@@ -61,7 +71,7 @@ public final class MappingFiles {
                 continue;
             }
             try {
-                parseMapping(element.getAsJsonObject(), where, problems, out);
+                parseMapping(element.getAsJsonObject(), where, problems, warnings, out);
             } catch (RuntimeException e) {
                 problems.accept(where + " could not be read (" + e.getMessage() + "): skipped");
             }
@@ -70,10 +80,10 @@ public final class MappingFiles {
     }
 
     private static void parseMapping(JsonObject obj, String where, Consumer<String> problems,
-                                     List<EffectMappingEntry> out) {
+                                     Consumer<String> warnings, List<EffectMappingEntry> out) {
         for (String key : obj.keySet()) {
             if (!FIELDS.contains(key)) {
-                problems.accept("Unknown field '" + key + "' in " + where + " (ignored)" + suggest(key));
+                warnings.accept("Unknown field '" + key + "' in " + where + " (ignored)" + suggest(key));
             }
         }
         List<String> sources = strings(obj, "sources", false);
