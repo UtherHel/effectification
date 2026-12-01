@@ -69,6 +69,24 @@ final class ClientScenarios {
                     return i != null && want.equals(i.getDescriptionId()) ? null
                         : "the client names fire_resistance " + (i == null ? null : i.getDescriptionId()) + ", expected "
                         + want;
+                })
+                .check("visual_only_shown_as_target", mc -> {
+                    // the effect the HUD and the inventory draw (icon, inventory name), from the effect alone
+                    Object shown = TestCompat.effect(dev.utherhel.effectification.client.VisualEffects.shown(
+                        MobEffects.FIRE_RESISTANCE));
+                    return shown == TestCompat.effect(MobEffects.WATER_BREATHING) ? null
+                        : "fire_resistance is shown as " + shown + ", expected water_breathing";
+                })
+                .check("visual_only_icon_on_client", mc -> {
+                    //? if >=1.21.6 {
+                    /*Object got = net.minecraft.client.gui.Gui.getMobEffectSprite(MobEffects.FIRE_RESISTANCE);
+                    Object want = net.minecraft.client.gui.Gui.getMobEffectSprite(MobEffects.WATER_BREATHING);
+                    *///?} else {
+                    Object got = mc.getMobEffectTextures().get(MobEffects.FIRE_RESISTANCE);
+                    Object want = mc.getMobEffectTextures().get(MobEffects.WATER_BREATHING);
+                    //?}
+                    return want.equals(got) ? null
+                        : "fire_resistance's icon is " + got + ", expected water_breathing's " + want;
                 });
         }
     }
