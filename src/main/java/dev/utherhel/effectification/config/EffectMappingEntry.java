@@ -128,6 +128,15 @@ public final class EffectMappingEntry {
         return unidirectional;
     }
 
+    /**
+     * Whether looking the source up on an entity finds the converted target. {@code removal}: the lookup of
+     * removeEffect. A unidirectional mapping hides the source from checks (hasEffect, getEffect), but removing the
+     * source still removes the target; a visual-only mapping converts nothing.
+     */
+    public boolean lookupFindsTarget(boolean removal) {
+        return !onlyVisualChange && (removal || !unidirectional);
+    }
+
     /** "bidirectional", "unidirectional" or "onlyVisualChange", as in the mapping files. */
     public String getMode() {
         return onlyVisualChange ? "onlyVisualChange" : unidirectional ? "unidirectional" : "bidirectional";
@@ -268,7 +277,8 @@ public final class EffectMappingEntry {
     private static String[] splitEffectId(String id) {
         int colon = id.indexOf(':');
         if (colon <= 0 || colon == id.length() - 1) {
-            return new String[0];        }
+            return new String[0];
+        }
         return new String[] {id.substring(0, colon), id.substring(colon + 1)};
     }
 

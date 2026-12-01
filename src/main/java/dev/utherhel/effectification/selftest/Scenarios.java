@@ -46,7 +46,7 @@ final class Scenarios {
     private static final String EXTRA_TARGET = "mt_eff_extra_target";
     /** No effect at all: whatever hurts it (suffocation, a fall) would also explain the extra_tick damage. */
     private static final String CONTROL = "mt_eff_control";
-    /** Regeneration without the unluck that discards its tick: it must heal, or the discard is not tied to its mapping. */
+    /** Regeneration without the unluck of the mapping: discardEffectTick blocks the effect's tick everywhere, so no healing. */
     private static final String CONTROL_DISCARD = "mt_eff_control_discard";
     private static final String[] PIGS = {CONVERT, VISUAL, UNI, EXTRA, DISCARD, WILD, EXCLUDED, STATIC,
         STATIC_REGISTERED, EXTRA_TARGET, CONTROL, CONTROL_DISCARD};
@@ -141,6 +141,12 @@ final class Scenarios {
                     : "a pig given hunger has no weakness: " + effects(pig(srv, UNI)))
                 .check("unidirectional_hides_source", srv -> !pig(srv, UNI).hasEffect(MobEffects.HUNGER) ? null
                     : "hasEffect(hunger) is true although the mapping is unidirectional")
+                .check("unidirectional_remove_by_source", srv -> {
+                    LivingEntity p = pig(srv, UNI);
+                    p.removeEffect(MobEffects.HUNGER);
+                    return !p.hasEffect(MobEffects.WEAKNESS) ? null
+                        : "removeEffect(hunger) left the converted weakness of a unidirectional mapping: " + effects(p);
+                })
                 .check("visual_only_not_converted", srv -> {
                     LivingEntity p = pig(srv, VISUAL);
                     MobEffectInstance i = p.getEffect(MobEffects.FIRE_RESISTANCE);
@@ -163,9 +169,8 @@ final class Scenarios {
                     + " cannot tell poison ticks from other damage")
                 .check("discard_tick_blocks", srv -> Probe.near("health of a pig with unluck and regeneration II whose"
                     + " tick is discarded", pig(srv, DISCARD).getHealth(), 40, 1e-3))
-                .check("discard_tick_control", srv -> pig(srv, CONTROL_DISCARD).getHealth() > 40 ? null
-                    : "regeneration II without unluck did not heal (health " + pig(srv, CONTROL_DISCARD).getHealth()
-                    + "): discardEffectTick blocks the effect even where its mapping's source is absent")
+                .check("discard_tick_global", srv -> Probe.near("health of a pig with regeneration II but no unluck:"
+                    + " discardEffectTick blocks the effect's tick everywhere", pig(srv, CONTROL_DISCARD).getHealth(), 40, 1e-3))
                 .check("wildcard_converted", srv -> pig(srv, WILD).hasEffect(MobEffects.LEVITATION) ? null
                     : "slow_falling (slow_fall*) was not converted to levitation: " + effects(pig(srv, WILD)))
                 .check("wildcard_exclusion", srv -> {

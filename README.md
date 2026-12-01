@@ -49,9 +49,9 @@ Every Stun except the resistances and immunities becomes Relics' Stun, or Alex's
 | `exclude` | none | IDs or patterns the source skips |
 | `target` / `targets` | - | the effect to use instead; with several, the first installed one |
 | `amplifierMultiplier` | 1 | the amplifier is multiplied by it and rounded (kept within 0 - 255); the amplifier is the level minus one, so level I is amplifier 0 and stays level I. With `2`, level II (amplifier 1) becomes level III (amplifier 2), level III (amplifier 2) becomes level V (amplifier 4) |
-| `mode` | `bidirectional` | `bidirectional`: checks for the source find the target; `unidirectional`: they don't, so the source mod stops reacting; `onlyVisualChange`: only the target's name and icon are shown |
+| `mode` | `bidirectional` | `bidirectional`: checks for the source find the target; `unidirectional`: checks for the source (`hasEffect`, `getEffect`) don't find the target, so the source mod stops reacting, but removing the source (`removeEffect`, milk, `/effect clear`) still removes the target; `onlyVisualChange`: only the target's name and icon are shown |
 | `extraApplyEffectTick` | none | effects whose tick also runs while the target is active, for their particles or sounds |
-| `discardEffectTick` | none | effects whose tick is blocked; patterns allowed |
+| `discardEffectTick` | none | effects whose tick is blocked on every entity while the mapping is loaded, whether or not the effect came through this mapping; patterns allowed |
 
 When several mappings match an effect, one with its exact ID as the source beats any pattern, whatever file it is in. Between two exact mappings, or between two patterns, the later one wins. Files are read in this order: the built-in `data/effectification/effectification/mappings/defaults.json`, then `config/effectification/mappings/*.json` by file name, then the other data pack files `data/<namespace>/effectification/mappings/*.json`, sorted by their path inside `effectification/mappings/` and then by namespace; a file is read from top to bottom. A data pack file with the same namespace and path as another, the built-in one included, replaces it, as data packs do. Mappings from these files win over static mappings.
 

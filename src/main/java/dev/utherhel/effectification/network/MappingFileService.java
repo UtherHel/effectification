@@ -96,11 +96,11 @@ public final class MappingFileService {
                 return MappingFileResultPayload.failure(id, false, MappingFileResultPayload.TOO_LARGE, tooLarge);
             }
 
-            boolean newPack = !Files.exists(worldDatapackRoot(server).resolve("pack.mcmeta"));
+            boolean newFile = !Files.exists(worldDatapackRoot(server).resolve("pack.mcmeta")) || !Files.isRegularFile(file);
             ensureWorldDatapackMeta(server);
             writeAtomically(file, bytes);
             EffectificationLogger.info("Saved mapping file: " + id);
-            apply(server, newPack, MappingFileNames.namespaceOf(id));
+            apply(server, newFile);
             return new MappingFileResultPayload(id, false, true, MappingFileResultPayload.SAVED,
                 problems.isEmpty() ? "" : problems.get(0));
         } catch (IOException e) {
@@ -163,18 +163,18 @@ public final class MappingFileService {
     // ── Applying a change ────────────────────────────────────────────────
 
     /**
-     * Makes a saved file take effect. Files of a namespace the world datapack already provides are picked up by
-     * reloading the mappings from the server's resources. The first file of the pack, or of a new namespace, is not
-     * part of those resources yet: then the data packs are reloaded like {@code /reload} does, with newly found packs
-     * enabled, which brings the GUI pack in.
+     * Makes a saved file take effect. A file that already existed is an edit: reloading the mappings from the server's
+     * resources picks it up. A new file may be the first of the pack, or of a namespace the pack did not have when the
+     * resources were built (the resource manager binds each pack to the namespaces it had then, whatever other packs
+     * provide): then the data packs are reloaded like {@code /reload} does, with newly found packs enabled, which also
+     * brings the GUI pack in.
      */
-    private static void apply(MinecraftServer server, boolean newPack, String namespace) {
+    private static void apply(MinecraftServer server, boolean newFile) {
         ResourceManager resources = server.getResourceManager();
         PackRepository packs = server.getPackRepository();
-        boolean known = !newPack
+        boolean known = !newFile
             && packs.getSelectedIds().contains(GUI_PACK_ID)
-            && resources != null
-            && resources.getNamespaces().contains(namespace);
+            && resources != null;
         if (known) {
             reloadMappings(server);
             return;

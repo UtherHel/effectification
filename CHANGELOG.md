@@ -8,14 +8,15 @@ Draft, from the code review; the version is not set yet.
 - An effect is really converted when it is applied: the entity gets the target effect instead of the source with a different look
 - Chains of mappings are followed (A to B and B to C turn A into C); a loop of mappings is ignored with a warning
 - `exclude` is checked against the effect actually applied, not only against the pattern
-- `unidirectional` mappings: removing the source effect (`removeEffect`, milk, commands) removes the converted effect too
+- `unidirectional` mappings: removing the source effect (`removeEffect`, milk, commands) removes the converted effect too, while `hasEffect` and `getEffect` of the source still do not find it
 - `onlyVisualChange` shows the target's icon as well as its name
 - `extraApplyEffectTick` runs for infinite effects too
 - Network packets from clients are checked (size, permissions, values) before the server uses them
 - The editor shows the server's answer when a file is saved, so a failed save is no longer silent
 - The editor no longer loses fields or mappings it does not show when a file is saved
 - Converting the 2.0 config keeps every mapping and setting, and keeps the old file
-- Effect IDs in mapping files are checked for valid syntax, with the file and the mapping in the message
+- Effect IDs in mapping files are checked for valid syntax, with the file and the mapping in the message; the editor marks the same IDs as invalid (no `#tag`, no ID without a namespace)
+- A new file saved from the editor takes effect at once, also when its namespace already exists in another data pack
 
 ### Build
 - JUnit tests for mapping parsing, matching and conversion

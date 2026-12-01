@@ -6,6 +6,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.utherhel.effectification.config.MappingCheck;
 import dev.utherhel.effectification.config.MappingFiles;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,9 +45,6 @@ final class EditableMapping {
     /** Highest level multiplier the editor accepts. */
     static final double MAX_MULTIPLIER = 255.0;
 
-    /** One id or pattern ('*' wildcard, optional '#'), then optional " !exclusion" ids. */
-    private static final String ID_TOKEN = "#?[a-z0-9_.*-]+(:[a-z0-9_./*-]+)?";
-    private static final String ID_PATTERN = "!?\\s*" + ID_TOKEN + "(\\s+!\\s*" + ID_TOKEN + ")*";
 
     enum Mode {
         BIDIRECTIONAL("bidirectional"),
@@ -213,12 +211,18 @@ final class EditableMapping {
     }
 
     /**
-     * Whether text is an effect id or pattern the loader can understand: an optional '!',
-     * then {@code namespace:path} (or just a path) where '*' is a wildcard. Empty is allowed.
+     * Whether text is an effect id or pattern the loader accepts ({@link MappingCheck#syntaxError}): an optional
+     * '!', then {@code namespace:path} where '*' is a wildcard, then optional " !exclusion" ids. Empty is allowed.
      */
     static boolean isValidIdPattern(String text) {
         String v = text == null ? "" : text.trim();
-        return v.isEmpty() || v.matches(ID_PATTERN);
+        if (v.isEmpty()) return true;
+        if (v.startsWith("!")) v = v.substring(1);
+        for (String part : v.split("!", -1)) {
+            String id = part.trim();
+            if (id.isEmpty() || MappingCheck.syntaxError("id", id, true) != null) return false;
+        }
+        return true;
     }
 
     // ── Parsing ───────────────────────────────────────────────────────────
@@ -408,6 +412,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.utherhel.effectification.config.MappingCheck;
 import dev.utherhel.effectification.config.MappingFiles;
 import java.util.ArrayList;
 import java.util.List;
@@ -439,9 +444,6 @@ final class EditableMapping {
     /^* Highest level multiplier the editor accepts. ^/
     static final double MAX_MULTIPLIER = 255.0;
 
-    /^* One id or pattern ('*' wildcard, optional '#'), then optional " !exclusion" ids. ^/
-    private static final String ID_TOKEN = "#?[a-z0-9_.*-]+(:[a-z0-9_./*-]+)?";
-    private static final String ID_PATTERN = "!?\\s*" + ID_TOKEN + "(\\s+!\\s*" + ID_TOKEN + ")*";
 
     enum Mode {
         BIDIRECTIONAL("bidirectional"),
@@ -608,12 +610,18 @@ final class EditableMapping {
     }
 
     /^*
-     * Whether text is an effect id or pattern the loader can understand: an optional '!',
-     * then {@code namespace:path} (or just a path) where '*' is a wildcard. Empty is allowed.
+     * Whether text is an effect id or pattern the loader accepts ({@link MappingCheck#syntaxError}): an optional
+     * '!', then {@code namespace:path} where '*' is a wildcard, then optional " !exclusion" ids. Empty is allowed.
      ^/
     static boolean isValidIdPattern(String text) {
         String v = text == null ? "" : text.trim();
-        return v.isEmpty() || v.matches(ID_PATTERN);
+        if (v.isEmpty()) return true;
+        if (v.startsWith("!")) v = v.substring(1);
+        for (String part : v.split("!", -1)) {
+            String id = part.trim();
+            if (id.isEmpty() || MappingCheck.syntaxError("id", id, true) != null) return false;
+        }
+        return true;
     }
 
     // ── Parsing ───────────────────────────────────────────────────────────

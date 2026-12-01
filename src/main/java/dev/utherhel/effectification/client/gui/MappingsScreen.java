@@ -90,7 +90,7 @@ public class MappingsScreen extends CompatScreen {
         callbacks = value;
     }
 
-    static Callbacks callbacks() {
+    public static Callbacks callbacks() {
         return callbacks;
     }
 
@@ -838,7 +838,7 @@ public class MappingsScreen extends Screen {
         callbacks = value;
     }
 
-    static Callbacks callbacks() {
+    public static Callbacks callbacks() {
         return callbacks;
     }
 

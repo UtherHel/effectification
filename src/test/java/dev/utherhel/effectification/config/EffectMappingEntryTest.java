@@ -82,4 +82,17 @@ class EffectMappingEntryTest {
         assertFalse(a.sameAs(new EffectMappingEntry("a:b", "c:d", 2, false, false, "", "", "one")));
         assertFalse(a.sameAs(null));
     }
+
+    @Test
+    void lookupOfTheSource() {
+        EffectMappingEntry bi = new EffectMappingEntry("a:b", "c:d", 1, false, false, "", "", "");
+        assertTrue(bi.lookupFindsTarget(false));
+        assertTrue(bi.lookupFindsTarget(true));
+        EffectMappingEntry uni = new EffectMappingEntry("a:b", "c:d", 1, false, true, "", "", "");
+        assertFalse(uni.lookupFindsTarget(false), "hasEffect/getEffect of a unidirectional source must not find the target");
+        assertTrue(uni.lookupFindsTarget(true), "removeEffect of a unidirectional source must remove the target");
+        EffectMappingEntry visual = new EffectMappingEntry("a:b", "c:d", 1, true, false, "", "", "");
+        assertFalse(visual.lookupFindsTarget(false));
+        assertFalse(visual.lookupFindsTarget(true));
+    }
 }

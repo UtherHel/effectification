@@ -24,7 +24,7 @@ import net.minecraft.world.entity.LivingEntity;
  * The conversion itself: an effect added to an entity is replaced by an instance of its target
  * ({@link EffectUnifier#convertInstance}), so vanilla, which reads the instance's fields directly, sees the target
  * everywhere. Also: lookups of a source (hasEffect, getEffect, removeEffect) find the target for bidirectional
- * mappings, saved effects of older versions are converted on load, and the extra effect ticks.
+ * mappings (for unidirectional ones only removeEffect does), saved effects of older versions are converted on load, and the extra effect ticks.
  */
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
@@ -105,68 +105,68 @@ public abstract class LivingEntityMixin {
     @ModifyVariable(method = "hasEffect", at = @At("HEAD"), argsOnly = true)
     //? if >=1.20.5 {
     private net.minecraft.core.Holder<MobEffect> modifyHasEffectParameter(net.minecraft.core.Holder<MobEffect> effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, false);
     }
     //?} else {
     /*private MobEffect modifyHasEffectParameter(MobEffect effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, false);
     }
     *///?}
 
     @ModifyVariable(method = "getEffect", at = @At("HEAD"), argsOnly = true)
     //? if >=1.20.5 {
     private net.minecraft.core.Holder<MobEffect> modifyGetEffectParameter(net.minecraft.core.Holder<MobEffect> effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, false);
     }
     //?} else {
     /*private MobEffect modifyGetEffectParameter(MobEffect effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, false);
     }
     *///?}
 
     @ModifyVariable(method = "removeEffect", at = @At("HEAD"), argsOnly = true)
     //? if >=1.20.5 {
     private net.minecraft.core.Holder<MobEffect> modifyRemoveEffectParameter(net.minecraft.core.Holder<MobEffect> effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, true);
     }
     //?} else {
     /*private MobEffect modifyRemoveEffectParameter(MobEffect effect) {
-        return effectification$lookup(effect);
+        return effectification$lookup(effect, true);
     }
     *///?}
 
     /**
      * A converted effect is stored under its final target: a lookup of the source finds it there, except for
-     * unidirectional mappings (the source stays separate: checking or removing it leaves the target alone) and
-     * visual-only ones (nothing was converted). A source that is itself active (added before the mappings changed)
-     * is found as itself.
+     * visual-only mappings (nothing was converted) and, for checks ({@code removal} false), unidirectional ones (the
+     * source mod does not see the target; removing the source still removes it). A source that is itself active
+     * (added before the mappings changed) is found as itself.
      */
     //? if >=1.20.5 {
     @Unique
-    private net.minecraft.core.Holder<MobEffect> effectification$lookup(net.minecraft.core.Holder<MobEffect> effect) {
+    private net.minecraft.core.Holder<MobEffect> effectification$lookup(net.minecraft.core.Holder<MobEffect> effect, boolean removal) {
         if (effect == null || getActiveEffectsMap().containsKey(effect)) return effect;
-        MobEffect target = effectification$lookupTarget(effect.value());
+        MobEffect target = effectification$lookupTarget(effect.value(), removal);
         return target == null ? effect : net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.wrapAsHolder(target);
     }
     //?} else {
     /*@Unique
-    private MobEffect effectification$lookup(MobEffect effect) {
+    private MobEffect effectification$lookup(MobEffect effect, boolean removal) {
         if (effect == null || getActiveEffectsMap().containsKey(effect)) return effect;
-        MobEffect target = effectification$lookupTarget(effect);
+        MobEffect target = effectification$lookupTarget(effect, removal);
         return target == null ? effect : target;
     }
     *///?}
 
     /** The target a lookup of {@code effect} goes to, or null to look the effect itself up. */
     @Unique
-    private static MobEffect effectification$lookupTarget(MobEffect effect) {
+    private static MobEffect effectification$lookupTarget(MobEffect effect, boolean removal) {
         EffectUnifier unifier = Effectification.getEffectUnifier();
         if (unifier == null) {
             return null;
         }
         String effectId = EffectUtils.getEffectId(effect);
         EffectMappingEntry mapping = unifier.getMapping(effectId);
-        if (mapping == null || mapping.isUnidirectional() || mapping.isOnlyVisualChange()) {
+        if (mapping == null || !mapping.lookupFindsTarget(removal)) {
             return null;
         }
         EffectUnifier.Resolution resolution = unifier.resolve(effectId);
