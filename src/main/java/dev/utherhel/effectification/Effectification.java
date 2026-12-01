@@ -7,6 +7,7 @@ import dev.utherhel.effectification.config.LogLevel;
 import dev.utherhel.effectification.config.MappingCheck;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 //? if fabric {
 import net.fabricmc.loader.api.FabricLoader;
@@ -37,7 +38,7 @@ public final class Effectification {
     private static volatile List<EffectMappingEntry> dynamicMappings = List.of();
     private static volatile LogLevel logLevel = LogLevel.WARNINGS;
     private static boolean isFabric = false;
-    private static volatile long effectUnifierVersion = 0; // Incremented on each reload
+    private static final AtomicLong effectUnifierVersion = new AtomicLong(); // incremented on each reload
     /** The effect registry is complete (all mods registered their effects); mappings can be checked against it. */
     private static volatile boolean effectRegistryReady = false;
 
@@ -64,6 +65,12 @@ public final class Effectification {
         // NeoForge freezes the registry several times during startup: report the static mappings only the first time
         boolean first = !effectRegistryReady;
         effectRegistryReady = true;
+        if (first) {
+            // targets looked up before the registry was complete may have been missing then
+            for (EffectMappingEntry mapping : staticMappings) mapping.clearResolvedTarget();
+            for (EffectMappingEntry mapping : dynamicMappings) mapping.clearResolvedTarget();
+            rebuild();
+        }
         if (first && !staticMappings.isEmpty()) {
             MappingCheck.report(staticMappings, List.of(), 0);
         }
@@ -79,14 +86,14 @@ public final class Effectification {
         rebuild();
     }
 
-    private static void rebuild() {
+    private static synchronized void rebuild() {
         effectUnifier = new EffectUnifier(staticMappings, dynamicMappings);
-        effectUnifierVersion++; // invalidates the conversions cached in the effect instances
+        effectUnifierVersion.incrementAndGet(); // lets callers see that the mappings were read again
         EffectificationLogger.resetWarnOnce();
     }
 
     public static long getEffectUnifierVersion() {
-        return effectUnifierVersion;
+        return effectUnifierVersion.get();
     }
 
     public static EffectUnifier getEffectUnifier() {

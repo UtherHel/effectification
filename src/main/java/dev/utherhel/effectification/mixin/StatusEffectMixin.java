@@ -1,57 +1,36 @@
 package dev.utherhel.effectification.mixin;
 
-import dev.utherhel.effectification.Effectification;
+import net.minecraft.world.effect.MobEffect;
+import org.spongepowered.asm.mixin.Mixin;
+//? if <1.20.2 {
+/*import dev.utherhel.effectification.Effectification;
 import dev.utherhel.effectification.EffectUnifier;
 import dev.utherhel.effectification.util.EffectUtils;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.LivingEntity;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-//? if >=1.20.5 {
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-//?} else {
-/*import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 *///?}
 
+/**
+ * discardEffectTick for 1.20.1, where vanilla effects tick in MobEffect.applyEffectTick itself (also reached by
+ * applyInstantenousEffect). From 1.20.2 each effect overrides applyEffectTick, so this injection would never run:
+ * {@link MobEffectInstanceTickMixin} handles the tick at the call site, and the extra ticks check discardEffectTick
+ * themselves. The class stays (empty) so the mixin list is the same on every version.
+ */
 @Mixin(MobEffect.class)
 public class StatusEffectMixin {
-    @Unique
-    private static final ThreadLocal<Boolean> isProcessing = ThreadLocal.withInitial(() -> false);
-    
-    @Inject(method = "applyEffectTick", at = @At("HEAD"), cancellable = true)
-    //? if >=1.21.2 {
-    /*private void onApplyUpdateEffect(ServerLevel level, LivingEntity entity, int amplifier, CallbackInfoReturnable<Boolean> cir) {
-    *///?} else if >=1.20.5 {
-    private void onApplyUpdateEffect(LivingEntity entity, int amplifier, CallbackInfoReturnable<Boolean> cir) {
-    //?} else {
-    /*private void onApplyUpdateEffect(LivingEntity entity, int amplifier, CallbackInfo ci) {
-    *///?}
-        if (Boolean.TRUE.equals(isProcessing.get())) {
+    //? if <1.20.2 {
+    /*@Inject(method = "applyEffectTick", at = @At("HEAD"), cancellable = true)
+    private void onApplyUpdateEffect(LivingEntity entity, int amplifier, CallbackInfo ci) {
+        EffectUnifier unifier = Effectification.getEffectUnifier();
+        if (unifier == null) {
             return;
         }
-        
-        isProcessing.set(true);
-        try {
-            EffectUnifier unifier = Effectification.getEffectUnifier();
-            if (unifier == null) {
-                return;
-            }
-            
-            MobEffect thisEffect = (MobEffect)(Object)this;
-            String effectId = EffectUtils.getEffectId(thisEffect);
-            
-            if (effectId != null && unifier.shouldDiscardEffectTick(effectId)) {
-                //? if >=1.20.5 {
-                cir.setReturnValue(true);
-                //?} else {
-                /*ci.cancel();
-                *///?}
-            }
-        } finally {
-            isProcessing.set(false);
+        String effectId = EffectUtils.getEffectId((MobEffect) (Object) this);
+        if (effectId != null && unifier.shouldDiscardEffectTick(effectId)) {
+            ci.cancel();
         }
     }
+    *///?}
 }

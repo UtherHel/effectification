@@ -1,139 +1,187 @@
 package dev.utherhel.effectification;
 
 import dev.utherhel.effectification.config.EffectMappingEntry;
+import dev.utherhel.effectification.mixin.MobEffectInstanceAccessor;
+import dev.utherhel.effectification.util.EffectUtils;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
 
+/**
+ * The mappings of one load, looked up by effect id. Built once per (re)load and then only read: the server thread and
+ * the client's render thread read it at the same time in single player, so its caches are concurrent.
+ */
 public class EffectUnifier {
+    /**
+     * Where an effect is converted to, following chains ({@code A -> B -> C} gives C): the first mapping that matched
+     * the effect, the final target, and the product of the amplifier multipliers along the chain.
+     */
+    public record Resolution(EffectMappingEntry mapping, MobEffect target, double amplifierMultiplier) {
+    }
+
+    private static final Resolution NO_RESOLUTION = new Resolution(null, null, 1.0);
+    private static final EffectMappingEntry NO_MAPPING = new EffectMappingEntry("", "");
+
     private final Map<String, EffectMappingEntry> staticSourceToMapping;
     private final List<EffectMappingEntry> staticWildcardMappings;
     private final Map<String, EffectMappingEntry> dynamicSourceToMapping;
     private final List<EffectMappingEntry> dynamicWildcardMappings;
-    
-    private final Map<String, EffectMappingEntry> wildcardMatchCache;
-    private static final EffectMappingEntry NO_MAPPING = new EffectMappingEntry("", "");
-    
+
+    private final Map<String, EffectMappingEntry> wildcardMatchCache = new ConcurrentHashMap<>();
+    private final Map<String, Resolution> resolutionCache = new ConcurrentHashMap<>();
+
     private final List<String> discardPatterns;
-    private final Map<String, Boolean> discardCache;
-    private final Map<String, List<MobEffect>> extraEffectCache;
+    private final Map<String, Boolean> discardCache = new ConcurrentHashMap<>();
+    private final Map<String, List<MobEffect>> extraEffectCache = new ConcurrentHashMap<>();
 
     /** Every mapping, static first, in config order. */
     private final List<EffectMappingEntry> allMappings;
-    /** Stored effect id -> the mappings whose extraApplyEffectTick runs while it is active. */
-    private final Map<String, List<EffectMappingEntry>> extraTickCache;
+    /** The mappings that have an extraApplyEffectTick. */
+    private final List<EffectMappingEntry> extraTickMappings;
+    /** Stored effect id -> the effects whose tick runs as well while it is active (extraApplyEffectTick). */
+    private final Map<String, List<MobEffect>> extraTickEffectsCache = new ConcurrentHashMap<>();
 
     public EffectUnifier(List<EffectMappingEntry> statics, List<EffectMappingEntry> dynamics) {
         this.staticSourceToMapping = new HashMap<>();
         this.staticWildcardMappings = new ArrayList<>();
         this.dynamicSourceToMapping = new HashMap<>();
         this.dynamicWildcardMappings = new ArrayList<>();
-        // the server thread and the client's render thread read these at the same time in single player
-        this.wildcardMatchCache = new ConcurrentHashMap<>();
         this.discardPatterns = new ArrayList<>();
-        this.discardCache = new ConcurrentHashMap<>();
-        this.extraEffectCache = new ConcurrentHashMap<>();
         this.allMappings = new ArrayList<>();
-        this.extraTickCache = new ConcurrentHashMap<>();
+        this.extraTickMappings = new ArrayList<>();
 
         for (EffectMappingEntry mapping : statics) {
-            if (mapping.isWildcard()) {
-                staticWildcardMappings.add(mapping);
-            } else {
-                staticSourceToMapping.put(mapping.getSourceEffect(), mapping);
-            }
-            addDiscardPatterns(mapping);
-            allMappings.add(mapping);
+            add(mapping, staticSourceToMapping, staticWildcardMappings);
         }
-        
         for (EffectMappingEntry mapping : dynamics) {
-            if (mapping.isWildcard()) {
-                dynamicWildcardMappings.add(mapping);
-            } else {
-                dynamicSourceToMapping.put(mapping.getSourceEffect(), mapping);
-            }
-            addDiscardPatterns(mapping);
-            allMappings.add(mapping);
+            add(mapping, dynamicSourceToMapping, dynamicWildcardMappings);
         }
-        
+
         EffectificationLogger.info("Loaded " + statics.size() + " static and " + dynamics.size() + " other mappings");
     }
-    
-    private void addDiscardPatterns(EffectMappingEntry mapping) {
-        if (mapping.getDiscardEffectTick() != null && !mapping.getDiscardEffectTick().isEmpty()) {
+
+    private void add(EffectMappingEntry mapping, Map<String, EffectMappingEntry> exact, List<EffectMappingEntry> wildcards) {
+        if (mapping.isWildcard()) {
+            if (mapping.isDangerous()) {
+                EffectificationLogger.warnOnce("dangerous source " + mapping.getSourceEffect(), "Mapping '"
+                    + mapping.getSourceEffect() + "' (" + mapping.getOrigin() + ") is ignored: it would convert every effect");
+            } else {
+                wildcards.add(mapping);
+            }
+        } else {
+            // the key is the id without its exceptions: "mod:a !mod:b" is looked up as "mod:a"
+            exact.put(mapping.getMainPattern(), mapping);
+        }
+        if (!mapping.getDiscardEffectTickList().isEmpty()) {
             discardPatterns.addAll(mapping.getDiscardEffectTickList());
         }
+        if (!mapping.getExtraApplyEffectTickList().isEmpty()) {
+            extraTickMappings.add(mapping);
+        }
+        allMappings.add(mapping);
     }
-    
+
     public Map<String, EffectMappingEntry> getStaticMappings() {
         return new HashMap<>(staticSourceToMapping);
     }
-    
+
     public List<EffectMappingEntry> getStaticWildcardMappings() {
         return new ArrayList<>(staticWildcardMappings);
-    }
-
-    /**
-     * The mappings whose extraApplyEffectTick runs while {@code effectId} is active on an entity: those that convert
-     * into it (the stored effect is the target) and those that match it without converting it (visual-only, or a
-     * target that is not installed).
-     */
-    public List<EffectMappingEntry> getExtraTickMappings(MobEffect effect, String effectId) {
-        List<EffectMappingEntry> cached = extraTickCache.get(effectId);
-        if (cached != null) {
-            return cached;
-        }
-        List<EffectMappingEntry> found = new ArrayList<>();
-        for (EffectMappingEntry mapping : allMappings) {
-            String extra = mapping.getExtraApplyEffectTick();
-            if (extra == null || extra.isEmpty()) {
-                continue;
-            }
-            if (mapping.getResolvedTargetEffect() == effect || mapping.matches(effectId)) {
-                found.add(mapping);
-            }
-        }
-        List<EffectMappingEntry> result = found.isEmpty() ? List.of() : List.copyOf(found);
-        extraTickCache.put(effectId, result);
-        return result;
     }
 
     public List<EffectMappingEntry> getAllMappingsInOrder() {
         return allMappings;
     }
-    
-    // Gets all effects matching a wildcard pattern (cached)
+
+    /** Whether any mapping has an extraApplyEffectTick: the entity tick returns at once when none has. */
+    public boolean hasAnyExtraTick() {
+        return !extraTickMappings.isEmpty();
+    }
+
+    /**
+     * The effects whose tick runs as well while {@code effect} is active on an entity: the extraApplyEffectTick of the
+     * mappings that convert into it (the stored effect is the final target) and of those that match it without
+     * converting it (visual-only, or a target that is not installed). Resolved once per effect; dangerous patterns
+     * ({@code *:*}) are left out.
+     */
+    public List<MobEffect> getExtraTickEffects(MobEffect effect, String effectId) {
+        if (extraTickMappings.isEmpty() || effectId == null) {
+            return List.of();
+        }
+        List<MobEffect> cached = extraTickEffectsCache.get(effectId);
+        if (cached != null) {
+            return cached;
+        }
+        Set<MobEffect> found = new LinkedHashSet<>();
+        for (EffectMappingEntry mapping : extraTickMappings) {
+            if (!mapping.matches(effectId) && finalTargetOf(mapping) != effect) {
+                continue;
+            }
+            for (String pattern : mapping.getExtraApplyEffectTickList()) {
+                if (EffectMappingEntry.isDangerousPattern(pattern)) {
+                    EffectificationLogger.warnOnce("extra " + pattern, "extraApplyEffectTick '" + pattern + "' ("
+                        + mapping.getOrigin() + ") is ignored: it would tick every effect");
+                } else if (pattern.contains("*")) {
+                    found.addAll(getMatchingEffects(pattern));
+                } else {
+                    MobEffect extra = EffectUtils.getEffectByName(pattern);
+                    if (extra != null) found.add(extra);
+                }
+            }
+        }
+        List<MobEffect> result = found.isEmpty() ? List.of() : List.copyOf(found);
+        if (Effectification.isEffectRegistryReady()) {
+            extraTickEffectsCache.put(effectId, result);
+        }
+        return result;
+    }
+
+    /** The final target of a mapping, chains followed; null when none of its targets is installed. */
+    private MobEffect finalTargetOf(EffectMappingEntry mapping) {
+        MobEffect target = mapping.getResolvedTargetEffect();
+        if (target == null || mapping.isOnlyVisualChange()) {
+            return target;
+        }
+        Resolution next = resolve(EffectUtils.getEffectId(target));
+        return next != null ? next.target() : target;
+    }
+
+    /** All registered effects that match {@code pattern} (cached). */
     public List<MobEffect> getMatchingEffects(String pattern) {
         List<MobEffect> cached = extraEffectCache.get(pattern);
         if (cached != null) {
             return cached;
         }
-        
         List<MobEffect> matching = new ArrayList<>();
         for (MobEffect effect : BuiltInRegistries.MOB_EFFECT) {
             ResourceLocation id = BuiltInRegistries.MOB_EFFECT.getKey(effect);
-            if (id != null) {
-                String effectId = id.toString();
-                if (matchesPattern(effectId, pattern)) {
-                    matching.add(effect);
-                }
+            if (id != null && EffectMappingEntry.matchesSource(id.toString(), pattern)) {
+                matching.add(effect);
             }
         }
-        
-        extraEffectCache.put(pattern, matching);
-        return matching;
+        List<MobEffect> result = List.copyOf(matching);
+        if (Effectification.isEffectRegistryReady()) {
+            extraEffectCache.put(pattern, result);
+        }
+        return result;
     }
+
     public boolean shouldDiscardEffectTick(String effectId) {
+        if (discardPatterns.isEmpty() || effectId == null) {
+            return false;
+        }
         Boolean cached = discardCache.get(effectId);
         if (cached != null) {
             return cached;
         }
-        
         boolean shouldDiscard = false;
         for (String pattern : discardPatterns) {
             if (matchesPattern(effectId, pattern)) {
@@ -141,179 +189,16 @@ public class EffectUnifier {
                 break;
             }
         }
-        
         discardCache.put(effectId, shouldDiscard);
         return shouldDiscard;
     }
-    public boolean matchesPattern(String effectId, String pattern) {
-        if (effectId == null || pattern == null) {
-            return false;
-        }
-        
-        if (pattern.equals(effectId)) {
-            return true;
-        }
-        
-        if (pattern.indexOf('*') == -1) {
-            return false;
-        }
-        
-        String mainPattern = extractMainPattern(pattern);
-        if (!matchesWildcardPattern(effectId, mainPattern)) {
-            return false;
-        }
-        
-        return !matchesAnyExclusion(effectId, pattern);
-    }
-    
-    private String extractMainPattern(String pattern) {
-        int exclamationIndex = pattern.indexOf('!');
-        if (exclamationIndex == -1) {
-            return pattern;
-        }
-        return pattern.substring(0, exclamationIndex).trim();
-    }
-    
-    private boolean matchesAnyExclusion(String effectId, String pattern) {
-        int exclamationIndex = pattern.indexOf('!');
-        if (exclamationIndex == -1) {
-            return false;
-        }
-        
-        String exclusionPart = pattern.substring(exclamationIndex + 1);
-        int start = 0;
-        int nextExclamation;
-        
-        while ((nextExclamation = exclusionPart.indexOf('!', start)) != -1) {
-            if (checkExclusion(effectId, exclusionPart, start, nextExclamation)) {
-                return true;
-            }
-            start = nextExclamation + 1;
-        }
-        
-        return checkExclusion(effectId, exclusionPart, start, exclusionPart.length());
-    }
-    
-    private boolean checkExclusion(String effectId, String exclusionPart, int start, int end) {
-        if (start >= end) {
-            return false;
-        }
-        String exclusion = exclusionPart.substring(start, end).trim();
-        return !exclusion.isEmpty() && matchesWildcardPattern(effectId, exclusion);
-    }
-    
 
-    private boolean matchesWildcardPattern(String effectId, String pattern) {
-        if (pattern == null || effectId == null || pattern.equals(effectId)) {
-            return pattern != null && pattern.equals(effectId);
-        }
-        
-        if (pattern.indexOf('*') == -1) {
-            return false;
-        }
-        
-        String[] effectParts = parseEffectId(effectId);
-        String[] patternParts = parseEffectId(pattern);
-        
-        if (effectParts.length == 0 || patternParts.length == 0) {
-            return false;
-        }
-        
-        if (isDangerousPattern(patternParts)) {
-            return false;
-        }
-        
-        return matchesNamespace(effectParts[0], patternParts[0]) && 
-               matchesPath(effectParts[1], patternParts[1]);
-    }
-    
-    private String[] parseEffectId(String id) {
-        int colonIndex = id.indexOf(':');
-        if (colonIndex == -1 || colonIndex == id.length() - 1) {
-            return new String[0];
-        }
-        return new String[] {
-            id.substring(0, colonIndex),
-            id.substring(colonIndex + 1)
-        };
-    }
-    
-    private boolean isDangerousPattern(String[] patternParts) {
-        String namespace = patternParts[0];
-        String path = patternParts[1];
-        
-        // *:* would match every effect of every mod; modid:* (all effects of one mod) is allowed
-        return namespace.equals("*") && path.equals("*");
-    }
-    
-    private boolean matchesNamespace(String effectNamespace, String patternNamespace) {
-        if (patternNamespace.equals("*")) {
-            return true;
-        }
-        if (patternNamespace.indexOf('*') != -1) {
-            return simpleWildcardMatch(effectNamespace, patternNamespace);
-        }
-        return patternNamespace.equals(effectNamespace);
-    }
-    
-    private boolean matchesPath(String effectPath, String patternPath) {
-        if (patternPath.equals("*")) {
-            return true;
-        }
-        if (patternPath.indexOf('*') != -1) {
-            return simpleWildcardMatch(effectPath, patternPath);
-        }
-        return patternPath.equals(effectPath);
-    }
-    
-    // Simple wildcard matching without regex
-    private boolean simpleWildcardMatch(String text, String pattern) {
-        if (text == null || pattern == null) {
-            return false;
-        }
-        
-        int textIndex = 0;
-        int patternIndex = 0;
-        int lastStarIndex = -1;
-        int textBacktrack = -1;
-        
-        while (textIndex < text.length()) {
-            if (patternIndex < pattern.length() && pattern.charAt(patternIndex) == '*') {
-                lastStarIndex = patternIndex;
-                textBacktrack = textIndex;
-                patternIndex++;
-            } else if (patternIndex < pattern.length() && 
-                      (pattern.charAt(patternIndex) == text.charAt(textIndex))) {
-                textIndex++;
-                patternIndex++;
-            } else if (lastStarIndex != -1) {
-                patternIndex = lastStarIndex + 1;
-                textBacktrack++;
-                textIndex = textBacktrack;
-            } else {
-                return false;
-            }
-        }
-        
-        while (patternIndex < pattern.length() && pattern.charAt(patternIndex) == '*') {
-            patternIndex++;
-        }
-        
-        return patternIndex == pattern.length();
+    /** Same as {@link EffectMappingEntry#matchesSource}: an id or a pattern, with {@code !} exceptions. */
+    public boolean matchesPattern(String effectId, String pattern) {
+        return EffectMappingEntry.matchesSource(effectId, pattern);
     }
 
     public boolean shouldUnify(String effectId) {
-        // Check dynamic exact match
-        if (dynamicSourceToMapping.containsKey(effectId)) {
-            return true;
-        }
-        
-        // Check static exact match
-        if (staticSourceToMapping.containsKey(effectId)) {
-            return true;
-        }
-        
-        // Use getMapping which has caching for wildcard patterns
         return getMapping(effectId) != null;
     }
 
@@ -327,74 +212,185 @@ public class EffectUnifier {
         return mapping != null ? mapping.getTargetEffects() : null;
     }
 
+    /** The mapping that matches {@code effectId} directly (exact before wildcard, the later wildcard first). */
     public EffectMappingEntry getMapping(String effectId) {
+        if (effectId == null) {
+            return null;
+        }
         EffectMappingEntry dynamicExact = dynamicSourceToMapping.get(effectId);
         if (dynamicExact != null) {
             return dynamicExact;
         }
-        
         EffectMappingEntry staticExact = staticSourceToMapping.get(effectId);
         if (staticExact != null) {
             return staticExact;
         }
-        
-        if (wildcardMatchCache.containsKey(effectId)) {
-            EffectMappingEntry cachedMapping = wildcardMatchCache.get(effectId);
+        EffectMappingEntry cachedMapping = wildcardMatchCache.get(effectId);
+        if (cachedMapping != null) {
             return cachedMapping == NO_MAPPING ? null : cachedMapping;
         }
-        
-        for (int i = dynamicWildcardMappings.size() - 1; i >= 0; i--) {
-            EffectMappingEntry mapping = dynamicWildcardMappings.get(i);
-            if (mapping.matches(effectId)) {
-                wildcardMatchCache.put(effectId, mapping);
-                return mapping;
-            }
+        EffectMappingEntry found = null;
+        for (int i = dynamicWildcardMappings.size() - 1; i >= 0 && found == null; i--) {
+            if (dynamicWildcardMappings.get(i).matches(effectId)) found = dynamicWildcardMappings.get(i);
         }
-        
-        for (int i = staticWildcardMappings.size() - 1; i >= 0; i--) {
-            EffectMappingEntry mapping = staticWildcardMappings.get(i);
-            if (mapping.matches(effectId)) {
-                wildcardMatchCache.put(effectId, mapping);
-                return mapping;
-            }
+        for (int i = staticWildcardMappings.size() - 1; i >= 0 && found == null; i--) {
+            if (staticWildcardMappings.get(i).matches(effectId)) found = staticWildcardMappings.get(i);
         }
-        
-        wildcardMatchCache.put(effectId, NO_MAPPING);
-        return null;
+        wildcardMatchCache.put(effectId, found == null ? NO_MAPPING : found);
+        return found;
     }
 
+    /**
+     * Where {@code effectId} is converted to, chains followed; null when it is not converted (no mapping, visual-only,
+     * no target installed, or a cycle). A mapping onto the effect itself gives a resolution whose target is the effect:
+     * only the level changes.
+     */
+    public Resolution resolve(String effectId) {
+        if (effectId == null) {
+            return null;
+        }
+        Resolution cached = resolutionCache.get(effectId);
+        if (cached != null) {
+            return cached == NO_RESOLUTION ? null : cached;
+        }
+        Resolution resolution = computeResolution(effectId);
+        // a missing target may still be registered: cache only once the registry is complete
+        if (resolution != null || Effectification.isEffectRegistryReady()) {
+            resolutionCache.put(effectId, resolution == null ? NO_RESOLUTION : resolution);
+        }
+        return resolution;
+    }
+
+    private Resolution computeResolution(String effectId) {
+        EffectMappingEntry first = getMapping(effectId);
+        if (first == null || first.isOnlyVisualChange()) {
+            return null;
+        }
+        MobEffect target = first.getResolvedTargetEffect();
+        if (target == null) {
+            return null;
+        }
+        double multiplier = first.getAmplifierMultiplier();
+        String targetId = EffectUtils.getEffectId(target);
+        if (effectId.equals(targetId)) {
+            return new Resolution(first, target, multiplier);
+        }
+        List<EffectMappingEntry> chain = new ArrayList<>();
+        chain.add(first);
+        Set<String> seen = new LinkedHashSet<>();
+        seen.add(effectId);
+        while (targetId != null) {
+            if (!seen.add(targetId)) {
+                warnCycle(effectId, seen, targetId, chain);
+                return null;
+            }
+            EffectMappingEntry next = getMapping(targetId);
+            if (next == null || next.isOnlyVisualChange()) {
+                break;
+            }
+            MobEffect nextTarget = next.getResolvedTargetEffect();
+            if (nextTarget == null) {
+                break;
+            }
+            chain.add(next);
+            multiplier *= next.getAmplifierMultiplier();
+            if (nextTarget == target) {
+                break; // the chain ends in a mapping onto itself
+            }
+            target = nextTarget;
+            targetId = EffectUtils.getEffectId(target);
+        }
+        return new Resolution(first, target, multiplier);
+    }
+
+    private static void warnCycle(String effectId, Set<String> seen, String repeated, List<EffectMappingEntry> chain) {
+        StringBuilder origins = new StringBuilder();
+        for (EffectMappingEntry mapping : chain) {
+            if (origins.length() > 0) origins.append("; ");
+            origins.append(mapping.getSourceEffect()).append(" -> ").append(mapping.getTargetEffect())
+                .append(" (").append(mapping.getOrigin()).append(")");
+        }
+        EffectificationLogger.warnOnce("cycle " + effectId, "Mappings form a cycle: " + String.join(" -> ", seen)
+            + " -> " + repeated + "; " + effectId + " is not converted. Mappings: " + origins);
+    }
+
+    /**
+     * The converted amplifier: {@code round(amplifier * amplifierMultiplier)}, the multipliers of a chain multiplied,
+     * clamped to 0..255. The amplifier is the level minus one, so x2 on Speed II (amplifier 1) gives amplifier 2.
+     */
     public int convertAmplifier(String sourceEffect, int amplifier) {
-        EffectMappingEntry mapping = getMapping(sourceEffect);
-        if (mapping == null || mapping.isOnlyVisualChange()) {
+        Resolution resolution = resolve(sourceEffect);
+        if (resolution == null) {
             return amplifier;
         }
-        
-        int converted = (int) Math.round(amplifier * mapping.getAmplifierMultiplier());
-        
+        return scaleAmplifier(sourceEffect, amplifier, resolution.amplifierMultiplier());
+    }
+
+    private static int scaleAmplifier(String sourceEffect, int amplifier, double multiplier) {
+        if (multiplier == 1.0) {
+            return amplifier;
+        }
+        long converted = Math.round(amplifier * multiplier);
         if (converted > 255) {
             EffectificationLogger.warnOnce("amplifier>255 " + sourceEffect,
-                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + mapping.getAmplifierMultiplier() +
+                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + multiplier +
                 " = " + converted + ", above the maximum: 255 is used instead");
             return 255;
         }
-        
         if (converted < 0) {
             EffectificationLogger.warnOnce("amplifier<0 " + sourceEffect,
-                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + mapping.getAmplifierMultiplier() +
+                "Amplifier of " + sourceEffect + " is " + amplifier + " x " + multiplier +
                 " = " + converted + ", below 0: 0 is used instead");
             return 0;
         }
-        
-        return converted;
+        return (int) converted;
+    }
+
+    /**
+     * {@code instance} converted: a new instance of the final target with the converted amplifier (its hidden, weaker
+     * instance converted too), or {@code instance} itself when it is not converted. With {@code includeSelfMappings}
+     * false, a mapping onto the effect itself is left alone (used when loading saved effects, whose level was already
+     * changed when they were applied).
+     */
+    public MobEffectInstance convertInstance(MobEffectInstance instance, boolean includeSelfMappings) {
+        if (instance == null) {
+            return null;
+        }
+        //? if >=1.20.5 {
+        MobEffect effect = instance.getEffect().value();
+        //?} else {
+        /*MobEffect effect = instance.getEffect();
+        *///?}
+        String effectId = EffectUtils.getEffectId(effect);
+        Resolution resolution = resolve(effectId);
+        if (resolution == null) {
+            return instance;
+        }
+        boolean sameEffect = resolution.target() == effect;
+        if (sameEffect && (!includeSelfMappings || resolution.amplifierMultiplier() == 1.0)) {
+            return instance;
+        }
+        MobEffectInstance copy = new MobEffectInstance(instance);
+        MobEffectInstanceAccessor accessor = (MobEffectInstanceAccessor) (Object) copy;
+        if (!sameEffect) {
+            //? if >=1.20.5 {
+            accessor.effectification$setEffect(BuiltInRegistries.MOB_EFFECT.wrapAsHolder(resolution.target()));
+            //?} else {
+            /*accessor.effectification$setEffect(resolution.target());
+            *///?}
+        }
+        accessor.effectification$setAmplifier(scaleAmplifier(effectId, instance.getAmplifier(), resolution.amplifierMultiplier()));
+        MobEffectInstance hidden = ((MobEffectInstanceAccessor) (Object) instance).effectification$getHiddenEffect();
+        accessor.effectification$setHiddenEffect(hidden == null ? null : convertInstance(hidden, includeSelfMappings));
+        return copy;
     }
 
     public List<EffectMappingEntry> getAllMappings() {
-        List<EffectMappingEntry> allMappings = new ArrayList<>();
-        allMappings.addAll(staticSourceToMapping.values());
-        allMappings.addAll(staticWildcardMappings);
-        allMappings.addAll(dynamicSourceToMapping.values());
-        allMappings.addAll(dynamicWildcardMappings);
-        return allMappings;
+        List<EffectMappingEntry> all = new ArrayList<>();
+        all.addAll(staticSourceToMapping.values());
+        all.addAll(staticWildcardMappings);
+        all.addAll(dynamicSourceToMapping.values());
+        all.addAll(dynamicWildcardMappings);
+        return all;
     }
 }
-
