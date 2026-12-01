@@ -9,6 +9,13 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 /^import dev.utherhel.effectification.EffectUnifier;
 import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
+import java.lang.reflect.Field;
+import java.util.Map;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraftforge.common.MinecraftForge;
@@ -106,6 +113,7 @@ public final class EffectificationForge {
             try {
                 if (locked) registry.unfreeze();
                 registry.addAlias(source, targetId);
+                aliasHolder(source, targetId);
                 injected++;
             } catch (RuntimeException e) {
                 EffectificationLogger.warn("[Registry] Forge did not take the alias " + id + ": " + e.getMessage());
@@ -115,6 +123,32 @@ public final class EffectificationForge {
         }
         if (injected > 0) {
             EffectificationLogger.info("[Registry] Injected " + injected + " effect aliases into Forge's registry");
+        }
+    }
+
+    // Commands (/effect give) look ids up in the holders of Forge's registry wrapper (getHolder(ResourceKey)), which do
+    // not follow the registry's aliases: the source id is given the target's holder there too
+    @SuppressWarnings("unchecked")
+    private static void aliasHolder(ResourceLocation source, ResourceLocation target) {
+        Registry<MobEffect> wrapper = BuiltInRegistries.MOB_EFFECT;
+        Holder.Reference<MobEffect> holder = wrapper.getHolder(ResourceKey.create(Registries.MOB_EFFECT, target)).orElse(null);
+        if (holder == null) {
+            return;
+        }
+        try {
+            for (Class<?> type = wrapper.getClass(); type != null; type = type.getSuperclass()) {
+                try {
+                    Field field = type.getDeclaredField("holdersByName");
+                    field.setAccessible(true);
+                    ((Map<ResourceLocation, Holder.Reference<MobEffect>>) field.get(wrapper)).putIfAbsent(source, holder);
+                    return;
+                } catch (NoSuchFieldException ignored) {
+                    // the field is on NamespacedWrapper, maybe a superclass of the registry's class
+                }
+            }
+            EffectificationLogger.warn("[Registry] Forge's effect registry has no holder map: commands will not find " + source);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            EffectificationLogger.warn("[Registry] Commands will not find the alias " + source + ": " + e.getMessage());
         }
     }
     ^///?}
