@@ -3,6 +3,7 @@ package dev.utherhel.effectification.gui;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectificationConfig;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,6 +15,13 @@ import net.minecraft.server.packs.PackType;
 public final class DatapackMeta {
 
     private DatapackMeta() {}
+
+    /** {@code pack.mcmeta} exists but is not a JSON object: the game does not load the pack. */
+    public static final class InvalidMetaException extends IOException {
+        public InvalidMetaException(String message) {
+            super(message);
+        }
+    }
 
     /** The data pack format of this game version (the major one from 1.21.9 on). */
     public static int currentFormat() {
@@ -71,21 +79,29 @@ public final class DatapackMeta {
     /**
      * Makes {@code meta} (the world datapack's {@code pack.mcmeta}) usable by this game version: written when it is
      * missing; when it declares an older format (the world was made with an older Minecraft), the format is updated
-     * and everything else in it is kept. A file that is not valid JSON is left as it is.
+     * and everything else in it is kept. A file that is not valid JSON is left as it is and reported.
      *
      * @return true when the file was written
+     * @throws InvalidMetaException when the file is not valid JSON (logged): the pack is not loaded
      * @throws IOException when it could not be written
      */
     public static boolean ensureWorldPack(Path meta, String description) throws IOException {
         JsonObject root;
         if (Files.exists(meta)) {
+            JsonElement parsed;
             try {
-                JsonElement parsed = EffectificationConfig.readJson(meta);
-                if (!parsed.isJsonObject()) return false;
-                root = parsed.getAsJsonObject();
+                parsed = EffectificationConfig.readJson(meta);
             } catch (RuntimeException e) {
-                return false;
+                parsed = null;
             }
+            if (parsed == null || !parsed.isJsonObject()) {
+                String where = "<world>/datapacks/" + meta.getParent().getFileName() + "/pack.mcmeta";
+                EffectificationLogger.warn(where + " is not valid JSON, so this data pack is not loaded and files saved"
+                    + " from the editor have no effect. Fix or delete pack.mcmeta");
+                throw new InvalidMetaException(where + " is not valid JSON, so the data pack is not loaded."
+                    + " Fix or delete pack.mcmeta");
+            }
+            root = parsed.getAsJsonObject();
             JsonElement packElement = root.get("pack");
             if (packElement != null && packElement.isJsonObject()) {
                 JsonObject pack = packElement.getAsJsonObject();

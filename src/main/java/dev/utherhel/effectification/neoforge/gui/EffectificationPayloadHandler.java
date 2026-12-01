@@ -253,81 +253,13 @@ public final class EffectificationPayloadHandler {
                     || !dev.utherhel.effectification.network.AdminGate.isAllowed(gateSender)) {
                 return;
             }
-            String id = MappingFileNames.toValidId(payload.fileName());
+            String id = MappingFileService.validId(payload.fileName());
             if (id == null) {
-                EffectificationLogger.warn(
-                    "Rejected mapping file id: " + PayloadLimits.sanitize(payload.fileName())
-                );
+                MappingFileService.logRefusedName("open", gateSender, payload.fileName());
                 return;
             }
-            String content = null;
-
-            // Try editable world datapack first — that copy overrides the
-            // built-in resource, so it must be what the GUI shows.
-            MinecraftServer server = context.player().level().getServer();
-            if (server != null) {
-                Path filePath = MappingFileService.worldFilePath(server, id);
-                if (Files.isRegularFile(filePath)) {
-                    try {
-                        content = Files.readString(
-                            filePath,
-                            StandardCharsets.UTF_8
-                        );
-                    } catch (IOException e) {
-                        EffectificationLogger.warn(
-                            "Failed to read " + id + ": " + e.getMessage()
-                        );
-                    }
-                }
-            }
-
-            // Fall back to datapack resources (built-in, read-only files)
-            ResourceManager rm = server == null ? null : server.getResourceManager();
-            if (content == null && rm != null) {
-                //? if >=1.21 {
-                ResourceLocation resId = ResourceLocation.fromNamespaceAndPath(
-                //?} else {
-                /^ResourceLocation resId = new ResourceLocation(
-                ^///?}
-                    MappingFileNames.namespaceOf(id),
-                    MAPPINGS_DIR + "/" + MappingFileNames.fileNameOf(id)
-                );
-                try {
-                    Resource res = rm
-                        .getResource(resId)
-                        .orElse(null);
-                    if (res != null) {
-                        try (Reader reader = res.openAsReader()) {
-                            StringBuilder sb = new StringBuilder();
-                            char[] buf = new char[4096];
-                            int len;
-                            while ((len = reader.read(buf)) != -1) {
-                                sb.append(buf, 0, len);
-                            }
-                            content = sb.toString();
-                        }
-                    }
-                } catch (IOException e) {
-                    EffectificationLogger.warn(
-                        "Failed to read resource " +
-                            resId +
-                            ": " +
-                            e.getMessage()
-                    );
-                }
-            }
-
-            if (content != null) {
-                context.reply(new MappingFileContentPayload(id, content));
-            } else {
-                // Return empty template if file not found
-                context.reply(
-                    new MappingFileContentPayload(
-                        id,
-                        "{\n  \"mappings\": []\n}"
-                    )
-                );
-            }
+            context.reply(new MappingFileContentPayload(id,
+                MappingFileService.readForEditor(context.player().level().getServer(), id)));
         });
     }
 

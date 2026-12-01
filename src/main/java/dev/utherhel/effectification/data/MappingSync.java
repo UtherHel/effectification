@@ -6,6 +6,7 @@ import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
 import dev.utherhel.effectification.config.EffectificationConfig;
 import dev.utherhel.effectification.config.MappingFiles;
+import dev.utherhel.effectification.network.MappingFileService;
 import dev.utherhel.effectification.network.SyncMappingsPayload;
 import java.util.List;
 import java.util.function.Consumer;
@@ -36,7 +37,8 @@ public final class MappingSync {
         try {
             broadcaster.accept(payload());
         } catch (RuntimeException e) {
-            EffectificationLogger.warn("Could not send the mappings to the players: " + e);
+            EffectificationLogger.warn("Could not send the mappings to players: " + MappingFileService.describe(null, e)
+                + ". They see unconverted effect names and icons until /reload or rejoin");
         }
     }
 
@@ -51,7 +53,8 @@ public final class MappingSync {
                 JsonParser.parseString(EffectificationConfig.stripBom(payload.jsonContent())), "the server's mappings",
                 EffectificationLogger::warn);
         } catch (RuntimeException e) {
-            EffectificationLogger.warn("Could not read the mappings the server sent: " + e);
+            EffectificationLogger.warn("Could not read the mappings from the server: " + MappingFileService.describe(null, e)
+                + ". Effect names and icons stay unconverted until you rejoin");
             return;
         }
         Effectification.setDynamicMappings(mappings);

@@ -39,10 +39,10 @@ public final class EffectificationCommand {
                                                 () -> Component.translatable("command.effectification.gui.opening"),
                                                 false
                                         );
-                                    } else {
-                                        source.sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                                        return 1;
                                     }
-                                    return 1;
+                                    source.sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                                    return 0;
                                 })
                         )
         );

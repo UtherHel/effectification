@@ -26,10 +26,10 @@ public final class EffectificationFabricCommand {
                                     () -> Component.translatable("command.effectification.gui.opening"),
                                     false
                                 );
-                            } else {
-                                source.sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                                return 1;
                             }
-                            return 1;
+                            source.sendFailure(Component.translatable("command.effectification.gui.player_only"));
+                            return 0;
                         })
                     )
             );
@@ -68,7 +68,7 @@ public final class EffectificationFabricCommand {
                         ServerPlayer player = ctx.getSource().getPlayer();
                         if (player == null) {
                             ctx.getSource().sendFailure(Component.translatable("command.effectification.gui.player_only"));
-                            return 1;
+                            return 0;
                         }
                         FriendlyByteBuf buf = PacketByteBufs.create();
                         new OpenGuiPayload().encode(buf);

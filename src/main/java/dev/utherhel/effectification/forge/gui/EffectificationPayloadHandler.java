@@ -289,44 +289,13 @@ public final class EffectificationPayloadHandler {
     }
 
     private static void handleRequestFileContent(ServerPlayer player, RequestMappingFileContentPayload payload, ResourceManager resourceManager) {
-        String id = MappingFileNames.toValidId(payload.fileName());
+        String id = MappingFileService.validId(payload.fileName());
         if (id == null) {
-            EffectificationLogger.warn("Rejected mapping file id: " + PayloadLimits.sanitize(payload.fileName()));
+            MappingFileService.logRefusedName("open", player, payload.fileName());
             return;
         }
-
-        Path worldFilePath = MappingFileService.worldFilePath(player.getServer(), id);
-        if (Files.isRegularFile(worldFilePath)) {
-            try {
-                String content = Files.readString(worldFilePath, StandardCharsets.UTF_8);
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new MappingFileContentPayload(id, content));
-                return;
-            } catch (IOException e) {
-                EffectificationLogger.warn("Failed to read " + id + ": " + e.getMessage());
-            }
-        }
-
-        ResourceLocation resourceId = ResourceLocation.tryBuild(
-            MappingFileNames.namespaceOf(id),
-            MappingFileNames.MAPPINGS_DIR + "/" + MappingFileNames.fileNameOf(id)
-        );
-        Resource resource = resourceManager == null ? null : resourceManager.getResource(resourceId).orElse(null);
-        if (resource != null) {
-            try (Reader reader = new java.io.InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
-                StringBuilder content = new StringBuilder();
-                char[] buf = new char[4096];
-                int n;
-                while ((n = reader.read(buf)) > 0) {
-                    content.append(buf, 0, n);
-                }
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new MappingFileContentPayload(id, content.toString()));
-                return;
-            } catch (IOException e) {
-                EffectificationLogger.error("Failed to read mapping file " + id + ": " + e.getMessage());
-            }
-        }
-
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new MappingFileContentPayload(id, "{\n  \"mappings\": []\n}"));
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+            new MappingFileContentPayload(id, MappingFileService.readForEditor(player.getServer(), id)));
     }
 
 
