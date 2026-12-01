@@ -6,7 +6,7 @@
 <a href="https://github.com/UtherHel/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/github.webp" alt="GitHub" height="40"></a>
 </p>
 
-**Bleeding is bleeding.** Three mods add Bleeding, two add Stun, and each checks only its own: an immunity from one does nothing against another, and two of them stack on the same mob. Effectification turns an effect of one mod into the matching effect of another, so every mod sees one and the same effect.
+**Bleeding is bleeding.** Three mods add Bleeding, two add Stun, and each checks only its own: an immunity from one does nothing against another, and two of them stack on the same mob. Effectification turns an effect of one mod into the matching effect of another, so every mod sees the same effect.
 
 Minecraft versions:
 - Fabric: 1.20.1 and 1.20.4 - 26.3

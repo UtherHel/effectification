@@ -12,7 +12,7 @@
   "gui.effectification.mappings.target": "Target Effects (the first installed one is used)",
   "gui.effectification.mappings.exclude": "Exclusions",
   "gui.effectification.mappings.extra_tick": "Also Tick These Effects (particles, sounds)",
-  "gui.effectification.mappings.discard_tick": "Block These Effects' Tick (on all entities)",
+  "gui.effectification.mappings.discard_tick": "Turn Off These Effects' Tick (on all entities)",
   "gui.effectification.mappings.tuning": "Settings",
   "gui.effectification.mappings.amplifier_multiplier": "Level Multiplier",
   "gui.effectification.mappings.mode": "Mode",

@@ -471,7 +471,7 @@ public class MappingsScreen extends CompatScreen {
                     MappingFileNames.fileNameOf(fileName)
                 ).withStyle(ChatFormatting.RED),
                 null,
-                shorten(e.getMessage())
+                shorten(dev.utherhel.effectification.config.EffectificationConfig.reason(e))
             );
             return;
         }
@@ -1193,7 +1193,7 @@ public class MappingsScreen extends Screen {
                     MappingFileNames.fileNameOf(fileName)
                 ).withStyle(ChatFormatting.RED),
                 null,
-                shorten(e.getMessage())
+                shorten(dev.utherhel.effectification.config.EffectificationConfig.reason(e))
             );
             return;
         }

@@ -67,7 +67,7 @@ public final class PayloadLimits {
                 out.append(c);
             }
         }
-        if (value.length() > limit) out.append("...");
+        if (value.length() > limit) out.append("…");
         return out.toString();
     }
 }

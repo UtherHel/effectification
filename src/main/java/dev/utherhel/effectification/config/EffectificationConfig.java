@@ -253,6 +253,9 @@ public final class EffectificationConfig {
         if (message == null || message.isBlank()) {
             return e instanceof com.google.gson.JsonParseException ? "invalid JSON" : "unknown error";
         }
+        // Gson's "See https://github.com/google/gson/..." hint
+        int hint = message.indexOf("\nSee ");
+        if (hint >= 0) message = message.substring(0, hint);
         message = message.replaceAll("^(?:[a-zA-Z_$][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error): ", "").trim();
         return e instanceof com.google.gson.JsonParseException ? "invalid JSON (" + message + ")" : message;
     }
