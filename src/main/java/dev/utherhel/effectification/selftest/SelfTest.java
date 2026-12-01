@@ -34,12 +34,18 @@ public final class SelfTest {
     static final boolean WAIT_CLIENT = !"false".equals(System.getProperty(ID + ".selftest.waitClient"));
     private static final Set<String> SCENES = new HashSet<>(Arrays.asList(
         System.getProperty(ID + ".selftest.scene", "all").split(",")));
-    private static final boolean ON = OUT != null && SIDE.equals("server");
+    /**
+     * Second gate: the system property alone does not switch the self-test on (it kicks players and stops the server).
+     * It also needs a development environment or -Deffectification.selftest.confirm=true (dev/mt.py passes it).
+     */
+    static final boolean CONFIRMED = OUT != null
+        && (ModTestHook.isDevelopment() || Boolean.getBoolean(ID + ".selftest.confirm"));
+    private static final boolean ON = OUT != null && SIDE.equals("server") && CONFIRMED;
 
     private enum State { START, WAIT_PLAYERS, RUN, WAIT_CLIENT, DONE }
 
     private static State state = State.START;
-    private static int ticks, waited, joinedTicks;
+    private static int ticks, waited, joinedTicks, runStart;
     private static Report report;
     private static Script<MinecraftServer> script;
 
@@ -61,6 +67,9 @@ public final class SelfTest {
             switch (state) {
                 case START: {
                     if (ticks < 20) return;
+                    for (String flag : new String[] {"client.done", EDITOR_DONE, DEOPPED, NOOP_SENT}) {
+                        java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(OUT, flag)); // left over from an earlier run
+                    }
                     report = new Report("server");
                     boot(report);
                     if (!MODE.equals("boot")) TestCompat.command(server, "forceload add -16 -16 15 15");
@@ -68,6 +77,7 @@ public final class SelfTest {
                         script = new Script<>(report);
                         script.waitTicks(60); // the force-loaded chunks and their entities load meanwhile (1.17: entities load later)
                         Scenarios.server(script);
+                        runStart = ticks;
                         state = State.RUN;
                     } else if (MODE.equals("mp")) {
                         state = State.WAIT_PLAYERS;
@@ -88,6 +98,7 @@ public final class SelfTest {
                     report.record("players", true, server.getPlayerList().getPlayerCount() + " joined");
                     script = new Script<>(report);
                     Scenarios.player(script);
+                    runStart = ticks;
                     state = State.RUN;
                 } break;
                 case RUN: {
@@ -98,7 +109,7 @@ public final class SelfTest {
                         } else {
                             finish(server);
                         }
-                    } else if (ticks > LIMIT) {
+                    } else if (ticks - runStart > LIMIT) { // counted from the start of RUN, not from the server start
                         report.record("limit", false, "the scenes did not finish within " + LIMIT / 20 + " s (step "
                             + script.index() + "/" + script.size() + ")");
                         finish(server);
@@ -134,6 +145,24 @@ public final class SelfTest {
         for (String other : System.getProperty(ID + ".selftest.expect", "").split(",")) {
             if (other.trim().isEmpty()) continue;
             r.record("boot/loaded_" + other, ModTestHook.isLoaded(other), other + " " + ModTestHook.version(other));
+        }
+    }
+
+    // flag files in <out> between the server and the modded client of an mp run (same machine, same out dir)
+    static final String EDITOR_DONE = "editor.done";
+    static final String DEOPPED = "deop.done";
+    static final String NOOP_SENT = "noop.sent";
+
+    static boolean flag(String name) {
+        return java.nio.file.Files.exists(java.nio.file.Paths.get(OUT, name));
+    }
+
+    static void raise(String name) {
+        try {
+            java.nio.file.Files.createDirectories(java.nio.file.Paths.get(OUT));
+            java.nio.file.Files.write(java.nio.file.Paths.get(OUT, name), "1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 

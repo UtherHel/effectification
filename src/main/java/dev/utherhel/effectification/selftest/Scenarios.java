@@ -44,8 +44,16 @@ final class Scenarios {
     private static final String STATIC = "mt_eff_static";
     private static final String STATIC_REGISTERED = "mt_eff_static_registered";
     private static final String EXTRA_TARGET = "mt_eff_extra_target";
+    /** No effect at all: whatever hurts it (suffocation, a fall) would also explain the extra_tick damage. */
+    private static final String CONTROL = "mt_eff_control";
+    /** Regeneration without the unluck that discards its tick: it must heal, or the discard is not tied to its mapping. */
+    private static final String CONTROL_DISCARD = "mt_eff_control_discard";
     private static final String[] PIGS = {CONVERT, VISUAL, UNI, EXTRA, DISCARD, WILD, EXCLUDED, STATIC,
-        STATIC_REGISTERED, EXTRA_TARGET};
+        STATIC_REGISTERED, EXTRA_TARGET, CONTROL, CONTROL_DISCARD};
+    /** The test data pack (dev/modtest.toml) and the pack the editor writes to. */
+    static final String TEST_PACK_FILE = "datapacks/modtest/data/modtest/effectification/mappings/selftest.json";
+    static final String RELOAD_FILE = "datapacks/modtest/data/modtest/effectification/mappings/reload.json";
+    static final String EDITOR_FILE = "datapacks/effectification_gui/data/effectification/effectification/mappings/";
     private static final int MINUTE = 20 * 60;
 
     private Scenarios() {
@@ -108,7 +116,10 @@ final class Scenarios {
                 pig(srv, UNI).addEffect(new MobEffectInstance(MobEffects.HUNGER, MINUTE, 0));
                 pig(srv, EXTRA).addEffect(new MobEffectInstance(MobEffects.LUCK, MINUTE, 0));
                 pig(srv, DISCARD).setHealth(40);
+                pig(srv, DISCARD).addEffect(new MobEffectInstance(MobEffects.UNLUCK, MINUTE, 0));
                 pig(srv, DISCARD).addEffect(new MobEffectInstance(MobEffects.REGENERATION, MINUTE, 2));
+                pig(srv, CONTROL_DISCARD).setHealth(40);
+                pig(srv, CONTROL_DISCARD).addEffect(new MobEffectInstance(MobEffects.REGENERATION, MINUTE, 2));
                 pig(srv, WILD).addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, MINUTE, 0));
                 pig(srv, EXCLUDED).addEffect(new MobEffectInstance(MobEffects.BLINDNESS, MINUTE, 0));
                 Probe.cmd(srv, "effect give @e[tag=" + STATIC + "] modtest:ghost_effect 60 0 true");
@@ -137,8 +148,9 @@ final class Scenarios {
                         : "onlyVisualChange should keep fire_resistance (amplifier 1): " + effects(p);
                 })
                 .check("visual_only_renamed", srv -> {
+                    // no i.getEffect() first: the name must be right however the instance is reached (a tooltip or
+                    // the HUD reads getDescriptionId() directly)
                     MobEffectInstance i = pig(srv, VISUAL).getEffect(MobEffects.FIRE_RESISTANCE);
-                    if (i != null) i.getEffect(); // the rename keys on the effect id that getEffect() caches
                     String want = TestCompat.effect(MobEffects.WATER_BREATHING).getDescriptionId();
                     return i != null && want.equals(i.getDescriptionId()) ? null
                         : "fire_resistance is named " + (i == null ? null : i.getDescriptionId()) + ", expected " + want;
@@ -146,8 +158,14 @@ final class Scenarios {
                 .check("extra_tick_applied", srv -> pig(srv, EXTRA).getHealth() < 100 ? null
                     : "luck with extraApplyEffectTick poison did no poison damage in 80 ticks (health "
                     + pig(srv, EXTRA).getHealth() + ")")
-                .check("discard_tick_blocks", srv -> Probe.near("health of a pig with regeneration II whose tick is "
-                    + "discarded", pig(srv, DISCARD).getHealth(), 40, 1e-3))
+                .check("extra_tick_control", srv -> pig(srv, CONTROL).getHealth() == 100 ? null
+                    : "a pig without effects lost health (" + pig(srv, CONTROL).getHealth() + "): the extra_tick checks"
+                    + " cannot tell poison ticks from other damage")
+                .check("discard_tick_blocks", srv -> Probe.near("health of a pig with unluck and regeneration II whose"
+                    + " tick is discarded", pig(srv, DISCARD).getHealth(), 40, 1e-3))
+                .check("discard_tick_control", srv -> pig(srv, CONTROL_DISCARD).getHealth() > 40 ? null
+                    : "regeneration II without unluck did not heal (health " + pig(srv, CONTROL_DISCARD).getHealth()
+                    + "): discardEffectTick blocks the effect even where its mapping's source is absent")
                 .check("wildcard_converted", srv -> pig(srv, WILD).hasEffect(MobEffects.LEVITATION) ? null
                     : "slow_falling (slow_fall*) was not converted to levitation: " + effects(pig(srv, WILD)))
                 .check("wildcard_exclusion", srv -> {
@@ -195,6 +213,7 @@ final class Scenarios {
         }
         if (s.scene("reload")) {
             long[] before = {0};
+            String[] original = {null};
             s.run(srv -> {
                 before[0] = Effectification.getEffectUnifierVersion();
                 Probe.cmd(srv, "reload");
@@ -203,6 +222,48 @@ final class Scenarios {
                     if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
                     EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:poison");
                     return m != null ? null : "minecraft:poison lost its mapping on /reload";
+                })
+                // change the world's data pack, then /reload: the new files must win, the removed mapping must go
+                .run(srv -> {
+                    java.nio.file.Path pack = world(srv, TEST_PACK_FILE);
+                    try {
+                        original[0] = java.nio.file.Files.readString(pack);
+                        java.nio.file.Files.writeString(pack, original[0].replaceAll(
+                            "\\{[^{}]*\"minecraft:poison\"[^{}]*\\},?", ""));
+                        java.nio.file.Files.writeString(world(srv, RELOAD_FILE), "{\"mappings\": [{\"source\":"
+                            + " \"minecraft:mining_fatigue\", \"targets\": [\"minecraft:slowness\"]}]}");
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    before[0] = Effectification.getEffectUnifierVersion();
+                    Probe.cmd(srv, "reload");
+                })
+                .eventually("reload_reads_new_file", 20 * 30, srv -> {
+                    if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:mining_fatigue");
+                    return m != null && "minecraft:slowness".equals(m.getTargetEffect()) ? null
+                        : "the mapping added to the data pack before /reload is missing: " + m;
+                })
+                .check("reload_drops_removed_mapping", srv -> {
+                    EffectMappingEntry m = Effectification.getEffectUnifier().getMapping("minecraft:poison");
+                    return m == null || !m.getOrigin().startsWith("data/modtest/") ? null
+                        : "minecraft:poison was removed from the data pack but is still mapped from " + m.getOrigin();
+                })
+                .run(srv -> {
+                    try {
+                        if (original[0] != null) java.nio.file.Files.writeString(world(srv, TEST_PACK_FILE), original[0]);
+                        java.nio.file.Files.deleteIfExists(world(srv, RELOAD_FILE));
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    before[0] = Effectification.getEffectUnifierVersion();
+                    Probe.cmd(srv, "reload");
+                })
+                .eventually("reload_restores", 20 * 30, srv -> {
+                    if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
+                    return Effectification.getEffectUnifier().getMapping("minecraft:poison") != null
+                        && Effectification.getEffectUnifier().getMapping("minecraft:mining_fatigue") == null ? null
+                        : "the restored data pack did not load again";
                 });
         }
     }
@@ -221,9 +282,47 @@ final class Scenarios {
                         : "night_vision amplifier 1 x3 should be conduit_power amplifier 3: " + effects(SelfTest.player(srv));
                 });
         }
+        // a player without operator rights sends Save and Delete (the modded client, after its editor scene): the
+        // server must neither write nor delete a file
+        if (SelfTest.WAIT_CLIENT && s.scene("no_op")) {
+            s.run(srv -> {
+                try {
+                    java.nio.file.Path keep = world(srv, EDITOR_FILE + "mt_keep.json");
+                    java.nio.file.Files.createDirectories(keep.getParent());
+                    java.nio.file.Files.writeString(keep, "{\"mappings\": []}");
+                    java.nio.file.Files.deleteIfExists(world(srv, EDITOR_FILE + "mt_noop.json"));
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            })
+                .until("the client's editor scene", 20 * 120, srv -> SelfTest.flag(SelfTest.EDITOR_DONE))
+                .run(srv -> {
+                    Probe.cmd(srv, "deop " + SelfTest.player(srv).getScoreboardName());
+                    SelfTest.raise(SelfTest.DEOPPED);
+                })
+                .until("the client's Save/Delete without op", 20 * 60, srv -> SelfTest.flag(SelfTest.NOOP_SENT))
+                .waitTicks(40)
+                .check("save_refused", srv -> !java.nio.file.Files.exists(world(srv, EDITOR_FILE + "mt_noop.json")) ? null
+                    : "a player without operator rights created effectification/mt_noop.json")
+                .check("delete_refused", srv -> java.nio.file.Files.exists(world(srv, EDITOR_FILE + "mt_keep.json")) ? null
+                    : "a player without operator rights deleted effectification/mt_keep.json")
+                .run(srv -> {
+                    try {
+                        java.nio.file.Files.deleteIfExists(world(srv, EDITOR_FILE + "mt_keep.json"));
+                        java.nio.file.Files.deleteIfExists(world(srv, EDITOR_FILE + "mt_noop.json"));
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+        }
     }
 
     // ---------------------------------------------------------------- helpers
+    /** A path inside the world folder. */
+    static java.nio.file.Path world(MinecraftServer srv, String path) {
+        return srv.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(path).normalize();
+    }
+
     static LivingEntity pig(MinecraftServer srv, String tag) {
         return Probe.living(srv, tag);
     }

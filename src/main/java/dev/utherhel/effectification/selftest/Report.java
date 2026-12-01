@@ -14,7 +14,28 @@ import java.util.List;
 public final class Report {
     private final String side;
     private final List<String> entries = new ArrayList<>();
-    private int passed, failed;
+    private int passed, failed, known;
+    /**
+     * -Deffectification.selftest.knownFailures=regex,regex (dev/mt.py fills it from [known_failures] of this target): a
+     * failing check whose name matches is reported as KNOWN, apart from PASS and FAIL, and does not fail the run. A
+     * known failure that passes is reported as PASS with a note, so the entry can be removed.
+     */
+    private static final java.util.List<java.util.regex.Pattern> KNOWN = knownFailures();
+
+    private static java.util.List<java.util.regex.Pattern> knownFailures() {
+        java.util.List<java.util.regex.Pattern> out = new ArrayList<>();
+        for (String p : System.getProperty(SelfTest.ID + ".selftest.knownFailures", "").split(",")) {
+            if (!p.trim().isEmpty()) out.add(java.util.regex.Pattern.compile(p.trim()));
+        }
+        return out;
+    }
+
+    private static boolean isKnown(String name) {
+        for (java.util.regex.Pattern p : KNOWN) {
+            if (p.matcher(name).find()) return true;
+        }
+        return false;
+    }
 
     Report(String side) {
         this.side = side;
@@ -22,10 +43,14 @@ public final class Report {
 
     public void record(String name, boolean pass, String detail) {
         String d = detail == null ? "" : detail;
-        entries.add("{\"name\":" + quote(name) + ",\"pass\":" + pass + ",\"detail\":" + quote(d) + "}");
+        boolean isKnown = isKnown(name);
+        if (pass && isKnown) d = d + " (listed in known_failures: remove the entry)";
+        String status = pass ? "pass" : isKnown ? "known" : "fail";
+        entries.add("{\"name\":" + quote(name) + ",\"pass\":" + pass + ",\"status\":" + quote(status) + ",\"detail\":" + quote(d) + "}");
         if (pass) passed++;
+        else if (isKnown) known++;
         else failed++;
-        System.out.println("[ModTest] " + (pass ? "PASS " : "FAIL ") + side + "/" + name + "  " + d);
+        System.out.println("[ModTest] " + (pass ? "PASS " : isKnown ? "KNOWN " : "FAIL ") + side + "/" + name + "  " + d);
     }
 
     public int failed() {
@@ -35,7 +60,7 @@ public final class Report {
     void write(String out, String mode) {
         String json = "{\"mod\":" + quote(SelfTest.ID) + ",\"version\":" + quote(ModTestHook.version(SelfTest.ID))
             + ",\"loader\":" + quote(ModTestHook.loader()) + ",\"mc\":" + quote(TestCompat.versionName())
-            + ",\"side\":" + quote(side) + ",\"mode\":" + quote(mode) + ",\"passed\":" + passed + ",\"failed\":" + failed
+            + ",\"side\":" + quote(side) + ",\"mode\":" + quote(mode) + ",\"passed\":" + passed + ",\"failed\":" + failed + ",\"known\":" + known
             + ",\"results\":[" + String.join(",", entries) + "]}\n";
         try {
             Path dir = java.nio.file.Paths.get(out);
@@ -47,6 +72,7 @@ public final class Report {
             System.out.println("[ModTest] could not write results: " + e);
         }
         System.out.println("[ModTest] " + side + " done: " + passed + " passed, " + failed + " failed");
+        if (known > 0) System.out.println("[ModTest] " + side + " known failures (not counted as passed or failed): " + known);
     }
 
     static String quote(String s) {

@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wrapper:
+    name: Validate Gradle wrapper
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+
+  build:
+    name: ${{ matrix.target }}
+    needs: wrapper
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # compileJava + test: the unit tests (src/test) run in the Fabric variant
+          - target: 1.21.1-fabric
+            tasks: ":1.21.1-fabric:compileJava :1.21.1-fabric:test"
+          - target: 1.21.1-neoforge
+            tasks: ":1.21.1-neoforge:compileJava"
+          - target: 1.20.1-forge
+            tasks: ":1.20.1-forge:compileJava"
+    steps:
+      - uses: actions/checkout@v4
+      # Gradle itself needs Java 25 (Stonecutter 0.10); the variants compile with 17 (1.20.1 - 1.20.4) and 21.
+      # The last JDK listed becomes JAVA_HOME.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # only the main branch writes the cache; pull requests read it
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Build
+        # no publishing in CI: no publish task runs and no secrets are passed
+        run: ./gradlew ${{ matrix.tasks }} --console=plain --stacktrace
+      - name: Test report
+        if: always() && matrix.target == '1.21.1-fabric'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: versions/1.21.1-fabric/build/reports/tests/
+          if-no-files-found: ignore

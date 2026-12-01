@@ -28,6 +28,26 @@ public final class ModTestHook {
         }
     }
 
+    /** True in a development environment (gradle runClient/runServer), false for the production jars dev/mt.py runs. */
+    public static boolean isDevelopment() {
+        try {
+            if (loader().equals("fabric") || loader().equals("quilt")) {
+                Object fl = Class.forName("net.fabricmc.loader.api.FabricLoader").getMethod("getInstance").invoke(null);
+                return (boolean) fl.getClass().getMethod("isDevelopmentEnvironment").invoke(fl);
+            }
+            String env = loader().equals("neoforge") ? "net.neoforged.fml.loading.FMLEnvironment"
+                : "net.minecraftforge.fml.loading.FMLEnvironment";
+            Class<?> cls = Class.forName(env);
+            try {
+                return !(boolean) cls.getField("production").get(null);
+            } catch (NoSuchFieldException e) {
+                return !(boolean) cls.getMethod("isProduction").invoke(null);
+            }
+        } catch (ReflectiveOperationException | LinkageError | ClassCastException e) {
+            return false;
+        }
+    }
+
     public static String loader() {
         if (present("net.fabricmc.loader.api.FabricLoader")) return present("org.quiltmc.loader.api.QuiltLoader") ? "quilt" : "fabric";
         if (present("net.neoforged.fml.ModList")) return "neoforge";

@@ -60,6 +60,12 @@ dependencies {
     modImplementation("net.fabricmc:fabric-loader:${sc.properties["deps.fabric_loader"]}")
     // Networking and the data pack reload listener
     modImplementation("net.fabricmc.fabric-api:fabric-api:${sc.properties["deps.fabric_api"]}")
+
+    // Unit tests (src/test): JUnit 5 inside the Fabric loader, so Minecraft classes and the mod's mixins are available
+    testImplementation(platform("org.junit:junit-bom:5.12.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("net.fabricmc:fabric-loader-junit:${sc.properties["deps.fabric_loader"]}")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 java {
@@ -74,6 +80,16 @@ java {
 }
 
 tasks {
+    test {
+        useJUnitPlatform()
+        // the tests write only into JUnit temp dirs; keep the shared run/ directory out of it
+        workingDir = layout.buildDirectory.dir("test-run").get().asFile.also { it.mkdirs() }
+        testLogging {
+            events("failed", "skipped")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
     withType<ProcessResources>().configureEach {
         val mixinJava = "JAVA_${requiredJava.majorVersion}"
         filesMatching("*.mixins.json") { expand("java" to mixinJava) }
