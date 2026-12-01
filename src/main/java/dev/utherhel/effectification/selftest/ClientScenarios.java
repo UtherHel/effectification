@@ -78,7 +78,10 @@ final class ClientScenarios {
                         : "fire_resistance is shown as " + shown + ", expected water_breathing";
                 })
                 .check("visual_only_icon_on_client", mc -> {
-                    //? if >=1.21.6 {
+                    //? if >=26.2 {
+                    /*Object got = net.minecraft.client.gui.Hud.getMobEffectSprite(MobEffects.FIRE_RESISTANCE);
+                    Object want = net.minecraft.client.gui.Hud.getMobEffectSprite(MobEffects.WATER_BREATHING);
+                    *///?} else if >=1.21.6 {
                     /*Object got = net.minecraft.client.gui.Gui.getMobEffectSprite(MobEffects.FIRE_RESISTANCE);
                     Object want = net.minecraft.client.gui.Gui.getMobEffectSprite(MobEffects.WATER_BREATHING);
                     *///?} else {

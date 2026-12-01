@@ -3,13 +3,18 @@ package dev.utherhel.effectification.mixin.client;
 import dev.kikugie.fletching_table.mixin.MixinEnvironment;
 import dev.utherhel.effectification.client.VisualEffects;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-//? if >=1.21.6 {
+//? if >=26.2 {
+/*import net.minecraft.client.gui.Hud;
+*///?} else if >=1.21.6 {
 /*import net.minecraft.client.gui.Gui;
-import net.minecraft.core.Holder;
+*///?}
+//? if >=1.21.6 {
+/*import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
 *///?} else {
@@ -23,10 +28,12 @@ import net.minecraft.core.Holder;
 
 /**
  * onlyVisualChange: the HUD and the inventory draw the icon of the mapping's target. Both look the icon up in one
- * place: MobEffectTextureManager.get before 1.21.6, Gui.getMobEffectSprite since.
+ * place: MobEffectTextureManager.get before 1.21.6, Gui.getMobEffectSprite since, Hud.getMobEffectSprite since 26.2.
  */
 @MixinEnvironment(type = MixinEnvironment.Env.CLIENT)
-//? if >=1.21.6 {
+//? if >=26.2 {
+/*@Mixin(Hud.class)
+*///?} else if >=1.21.6 {
 /*@Mixin(Gui.class)
 *///?} else {
 @Mixin(MobEffectTextureManager.class)
@@ -37,7 +44,12 @@ public abstract class MobEffectIconMixin {
     private static boolean effectification$lookingUpTarget;
 
     //? if >=1.21.6 {
-    /*@Inject(method = "getMobEffectSprite", at = @At("HEAD"), cancellable = true)
+    /*@Shadow
+    public static ResourceLocation getMobEffectSprite(Holder<MobEffect> effect) {
+        throw new AssertionError();
+    }
+
+    @Inject(method = "getMobEffectSprite", at = @At("HEAD"), cancellable = true)
     private static void effectification$visualIcon(Holder<MobEffect> effect, CallbackInfoReturnable<ResourceLocation> cir) {
         if (effectification$lookingUpTarget) {
             return;
@@ -46,7 +58,7 @@ public abstract class MobEffectIconMixin {
         if (shown != effect) {
             effectification$lookingUpTarget = true;
             try {
-                cir.setReturnValue(Gui.getMobEffectSprite(shown));
+                cir.setReturnValue(getMobEffectSprite(shown));
             } finally {
                 effectification$lookingUpTarget = false;
             }

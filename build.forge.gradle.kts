@@ -75,6 +75,10 @@ java {
 }
 
 tasks {
+    // The unit tests (src/test) need fabric-loader-junit: they run in the Fabric variants only
+    named("compileTestJava") { enabled = false }
+    test { enabled = false }
+
     processResources {
         fun MutableMap<String, String>.register(key: String, property: String) {
             val value: String = sc.properties[property]
