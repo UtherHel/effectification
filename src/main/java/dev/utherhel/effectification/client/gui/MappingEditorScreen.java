@@ -42,7 +42,7 @@ class MappingEditorScreen extends CompatScreen {
     /** The entries as last loaded: anything else is an unsaved change. */
     private final String savedSnapshot;
     /** Why the last save failed, shown under the title; empty when none. */
-    private Component error = Component.empty();
+    private final StatusText error = new StatusText();
 
     private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(
         this,
@@ -128,6 +128,7 @@ class MappingEditorScreen extends CompatScreen {
         );
 
         layout.visitWidgets(this::addRenderableWidget);
+        addRenderableWidget(error.hoverArea(font));
         refreshPositions();
     }
 
@@ -174,11 +175,11 @@ class MappingEditorScreen extends CompatScreen {
         if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
             // too big for one packet to the server: keep the editor open instead of losing the connection
             showError(Component.translatable(
-                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED));
+                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED), "");
             return;
         }
         // stays open until the server answers: MappingsScreen closes it on success
-        error = Component.empty();
+        error.clear();
         parent.beginSave(fileId, json, mode);
         refreshSaveButton();
     }
@@ -187,19 +188,13 @@ class MappingEditorScreen extends CompatScreen {
         return fileId.equals(id);
     }
 
-    void showError(Component message) {
-        error = message;
+    void showError(Component message, String detail) {
+        error.set(message, null, detail);
         refreshSaveButton();
     }
 
     private boolean isDirty() {
         return !EditableMapping.snapshotFile(entries).equals(savedSnapshot);
-    }
-
-    private Component statusLine() {
-        return parent.isSaving(fileId)
-            ? Component.translatable("gui.effectification.mappings.status.saving")
-            : error;
     }
 
     private void refreshSaveButton() {
@@ -213,11 +208,11 @@ class MappingEditorScreen extends CompatScreen {
         }, question, detail));
     }
 
-    /** The text cut to maxWidth pixels with "...", keeping its style. */
+    /** The text cut to maxWidth pixels with "…", keeping its style. */
     private Component fitWidth(Component text, int maxWidth) {
         if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("…")));
+        return Component.literal(cut + "…").withStyle(text.getStyle());
     }
 
     @Override
@@ -248,9 +243,15 @@ class MappingEditorScreen extends CompatScreen {
 
     @Override
     protected void renderOverlay(GuiGfx context, int mouseX, int mouseY, float delta) {
-        Component line = statusLine();
-        if (!line.getString().isEmpty()) {
-            context.centeredText(font, fitWidth(line, width - 20), width / 2, layout.getHeaderHeight() - 10, 0xFFFFFFFF);
+        int y = layout.getHeaderHeight() - 10;
+        if (parent.isSaving(fileId)) {
+            error.hide();
+            Component saving = Component.translatable("gui.effectification.mappings.status.saving");
+            context.centeredText(font, fitWidth(saving, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else if (!error.isEmpty()) {
+            context.centeredText(font, error.line(font, width / 2, y, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else {
+            error.hide();
         }
     }
 
@@ -432,7 +433,7 @@ class MappingEditorScreen extends Screen {
     /^* The entries as last loaded: anything else is an unsaved change. ^/
     private final String savedSnapshot;
     /^* Why the last save failed, shown under the title; empty when none. ^/
-    private Component error = Component.empty();
+    private final StatusText error = new StatusText();
 
     private EntryListWidget entryList;
     private Button addButton, saveButton, backButton;
@@ -500,6 +501,7 @@ class MappingEditorScreen extends Screen {
         addRenderableWidget(addButton);
         addRenderableWidget(saveButton);
         addRenderableWidget(backButton);
+        addRenderableWidget(error.hoverArea(font));
 
         refreshPositions();
     }
@@ -563,11 +565,11 @@ class MappingEditorScreen extends Screen {
         if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
             // too big for one packet to the server: keep the editor open instead of losing the connection
             showError(Component.translatable(
-                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED));
+                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED), "");
             return;
         }
         // stays open until the server answers: MappingsScreen closes it on success
-        error = Component.empty();
+        error.clear();
         parent.beginSave(fileId, json, mode);
         refreshSaveButton();
     }
@@ -576,19 +578,13 @@ class MappingEditorScreen extends Screen {
         return fileId.equals(id);
     }
 
-    void showError(Component message) {
-        error = message;
+    void showError(Component message, String detail) {
+        error.set(message, null, detail);
         refreshSaveButton();
     }
 
     private boolean isDirty() {
         return !EditableMapping.snapshotFile(entries).equals(savedSnapshot);
-    }
-
-    private Component statusLine() {
-        return parent.isSaving(fileId)
-            ? Component.translatable("gui.effectification.mappings.status.saving")
-            : error;
     }
 
     private void refreshSaveButton() {
@@ -602,11 +598,11 @@ class MappingEditorScreen extends Screen {
         }, question, detail));
     }
 
-    /^* The text cut to maxWidth pixels with "...", keeping its style. ^/
+    /^* The text cut to maxWidth pixels with "…", keeping its style. ^/
     private Component fitWidth(Component text, int maxWidth) {
         if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("…")));
+        return Component.literal(cut + "…").withStyle(text.getStyle());
     }
 
     @Override
@@ -652,9 +648,15 @@ class MappingEditorScreen extends Screen {
             0xFFFFFF
         );
 
-        Component line = statusLine();
-        if (!line.getString().isEmpty()) {
-            context.drawCenteredString(font, fitWidth(line, width - 20), width / 2, HEADER_HEIGHT - 10, 0xFFFFFFFF);
+        int y = HEADER_HEIGHT - 10;
+        if (parent.isSaving(fileId)) {
+            error.hide();
+            Component saving = Component.translatable("gui.effectification.mappings.status.saving");
+            context.drawCenteredString(font, fitWidth(saving, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else if (!error.isEmpty()) {
+            context.drawCenteredString(font, error.line(font, width / 2, y, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else {
+            error.hide();
         }
     }
 

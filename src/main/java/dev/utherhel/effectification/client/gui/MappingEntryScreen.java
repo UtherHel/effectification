@@ -143,11 +143,11 @@ class MappingEntryScreen extends CompatScreen {
         if (doneButton != null) doneButton.active = !multiplierInvalid;
     }
 
-    /** The text cut to maxWidth pixels with "...", keeping its style. */
+    /** The text cut to maxWidth pixels with "…", keeping its style. */
     private Component fitWidth(Component text, int maxWidth) {
         if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("…")));
+        return Component.literal(cut + "…").withStyle(text.getStyle());
     }
 
     @Override
@@ -814,11 +814,11 @@ class MappingEntryScreen extends Screen {
         if (doneButton != null) doneButton.active = !multiplierInvalid;
     }
 
-    /^* The text cut to maxWidth pixels with "...", keeping its style. ^/
+    /^* The text cut to maxWidth pixels with "…", keeping its style. ^/
     private Component fitWidth(Component text, int maxWidth) {
         if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("…")));
+        return Component.literal(cut + "…").withStyle(text.getStyle());
     }
 
     @Override
