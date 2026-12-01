@@ -258,7 +258,7 @@ public final class MappingFileService {
             }
         }
         message = message.replace('\\', '/').replace('\n', ' ');
-        return message.length() > MAX_DETAIL ? message.substring(0, MAX_DETAIL - 3) + "..." : message;
+        return message.length() > MAX_DETAIL ? message.substring(0, MAX_DETAIL - 1) + "…" : message;
     }
 
     /** A valid id from a packet's name, or {@code null}; the namespace may be at most {@link #MAX_NAMESPACE_LENGTH}. */

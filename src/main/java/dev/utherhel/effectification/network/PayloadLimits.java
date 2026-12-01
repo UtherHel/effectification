@@ -31,12 +31,12 @@ public final class PayloadLimits {
     public static int readListSize(FriendlyByteBuf buf, int max, int minEntryBytes) {
         int size = buf.readVarInt();
         if (size < 0 || size > max) {
-            throw new IllegalArgumentException("Effectification packet: list of " + size + " entries, at most " + max
-                + " allowed");
+            throw new IllegalArgumentException("Effectification: the data is too large (a list of " + size
+                + " entries, at most " + max + " allowed)");
         }
         if ((long) size * Math.max(1, minEntryBytes) > buf.readableBytes()) {
-            throw new IllegalArgumentException("Effectification packet: list of " + size + " entries in only "
-                + buf.readableBytes() + " bytes");
+            throw new IllegalArgumentException("Effectification: broken data (a list of " + size + " entries in only "
+                + buf.readableBytes() + " bytes)");
         }
         return size;
     }

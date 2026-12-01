@@ -8,7 +8,7 @@
 ### Fixed
 - Converted effects are the target effect itself, not the source effect with the target's name and icon: they tick, are removed and are saved like the target
 - Mapping chains: if A becomes B and B becomes C, A becomes C. A loop (A becomes B, B becomes A) is ignored, with a warning in the log
-- Mappings with an exact effect ID as the source and an `exclude` list were ignored without any message. They work
+- Mappings with an exact effect ID as the source and an `exclude` list were ignored without any message. Now they work
 - With `unidirectional`, removing the source effect (milk, `/effect clear`, other mods) also removes the converted effect
 - `onlyVisualChange` shows the target's icon too, not only its name
 - `extraApplyEffectTick` also works with infinite effects

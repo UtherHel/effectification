@@ -4,6 +4,7 @@ import dev.utherhel.effectification.Effectification;
 import dev.utherhel.effectification.EffectUnifier;
 import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
+import dev.utherhel.effectification.config.EffectificationConfig;
 import dev.utherhel.effectification.util.EffectUtils;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -178,7 +179,7 @@ public abstract class RegistryMixin<T> {
             return true;
         } catch (Exception e) {
             if (log) {
-                fail(mapping, e.getMessage() == null ? "the effect registry refused it" : e.getMessage());
+                fail(mapping, e.getMessage() == null ? "the effect registry refused it" : EffectificationConfig.reason(e));
             }
             return false;
         }

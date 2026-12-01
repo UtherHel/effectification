@@ -9,6 +9,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 /^import dev.utherhel.effectification.EffectUnifier;
 import dev.utherhel.effectification.EffectificationLogger;
 import dev.utherhel.effectification.config.EffectMappingEntry;
+import dev.utherhel.effectification.config.EffectificationConfig;
 import java.lang.reflect.Field;
 import java.util.Map;
 import net.minecraft.core.Holder;
@@ -105,8 +106,14 @@ public final class EffectificationForge {
             ResourceLocation source = ResourceLocation.tryParse(id);
             MobEffect target = mapping.getResolvedTargetEffect();
             ResourceLocation targetId = target == null ? null : registry.getKey(target);
-            if (source == null || targetId == null || registry.containsKey(source)) {
+            if (source == null || targetId == null) {
                 continue; // a missing target is reported by MappingCheck
+            }
+            if (registry.containsKey(source)) {
+                // a registered effect keeps its id; it is converted at runtime, like a dynamic mapping
+                EffectificationLogger.info("Static mapping " + mapping.getOrigin() + ": " + id + " is installed, so it"
+                    + " keeps its Effect ID and is converted when it is applied");
+                continue;
             }
             // the registries are locked once registration is over; aliases can only be added while unlocked
             boolean locked = registry.isLocked();
@@ -118,7 +125,7 @@ public final class EffectificationForge {
             } catch (RuntimeException e) {
                 EffectificationLogger.warn("Static mapping " + mapping.getOrigin() + ": " + id + " could not be"
                     + " redirected to " + mapping.getTargetEffect() + ": " + (e.getMessage() == null
-                    ? "Forge's effect registry refused it" : e.getMessage()));
+                    ? "Forge's effect registry refused it" : EffectificationConfig.reason(e)));
             } finally {
                 if (locked) registry.freeze();
             }

@@ -104,7 +104,7 @@ A per-tick action is what an effect does while it lasts, such as the damage of P
 **Reading order:**
 1. The built-in `data/effectification/effectification/mappings/defaults.json`.
 2. `config/effectification/mappings/*.json`, by file name (upper and lower case count as the same).
-3. The other data pack files `data/<namespace>/effectification/mappings/*.json`, by namespace, then by path.
+3. The other data pack files `data/<namespace>/effectification/mappings/*.json`, sorted by the text `namespace/path`.
 
 Each file is read from top to bottom. Only files ending in `.json` in lower case are read. A data pack file with the same namespace and path as another one replaces it, as data packs do. This includes the built-in file: a data pack with its own `data/effectification/effectification/mappings/defaults.json` replaces the ready-made mappings.
 

@@ -203,7 +203,7 @@ public final class MappingCheck {
         try {
             r = check(m, isStatic, namespaces);
         } catch (RuntimeException e) {
-            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            String reason = e.getMessage() == null ? "an internal error" : e.getMessage();
             r = new Result(State.PROBLEM, "could not be checked (" + reason + "); please report this");
         }
         switch (r.state()) {

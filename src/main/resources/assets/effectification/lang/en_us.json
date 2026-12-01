@@ -45,7 +45,7 @@
   "gui.effectification.mappings.override_tooltip": "Changes are saved as a copy in this world's data pack. In this world, the copy replaces the original file.",
   "gui.effectification.mappings.status.exists": "A file named %s already exists",
   "gui.effectification.mappings.status.saved": "Saved %s",
-  "gui.effectification.mappings.status.overridden": "Saved %s as a world copy: in this world it replaces the original",
+  "gui.effectification.mappings.status.overridden": "Saved %s as a world copy. It replaces the original in this world",
   "gui.effectification.mappings.status.deleted": "File deleted",
   "gui.effectification.mappings.status.no_effects": "The effect list is not available yet",
   "gui.effectification.mappings.status.invalid_name": "Invalid file name: use only a-z, 0-9, _ and -",
