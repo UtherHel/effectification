@@ -39,6 +39,12 @@ stonecutter parameters {
 
 val publishRelease: Boolean = sc.properties.getAs("publish.github")
 
+// README.md reaches the Modrinth page from one version only (build.*.gradle.kts): it has to be a real version
+val descriptionVariant: String = sc.properties["publish.modrinth_description_variant"]
+if (sc.properties.getAs<Boolean>("publish.modrinth") && subprojects.none { it.name == descriptionVariant }) {
+    throw GradleException("publish.modrinth_description_variant = \"$descriptionVariant\" is not one of the versions")
+}
+
 publishMods {
     // Read only when a publish task asks for it, never while configuring other builds
     val releaseToken = providers.provider { env.fetchOrNull("GITHUB_TOKEN") }

@@ -9,6 +9,8 @@ publish.status = "stable"
 publish.dry_run = true
 publish.modrinth = true
 publish.modrinth_id = "efENFWZV"
+# The only version that writes README.md to the Modrinth project page; 26.3-neoforge is published last (stonecutter tasks order)
+publish.modrinth_description_variant = "26.3-neoforge"
 publish.curseforge = true
 publish.curseforge_id = "1465387"
 # GitHub releases need GITHUB_TOKEN; with it missing and this on, publishMods silently turns into a dry run
