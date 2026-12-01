@@ -37,21 +37,42 @@ stonecutter parameters {
     }
 }
 
-publishMods {
-    val token: String? = env.fetchOrNull("GITHUB_TOKEN")
-    dryRun = token == null || sc.properties.getAs<Boolean>("publish.dry_run")
+val publishRelease: Boolean = sc.properties.getAs("publish.github")
 
-    type = ReleaseType.STABLE
+publishMods {
+    // Read only when a publish task asks for it, never while configuring other builds
+    val releaseToken = providers.provider { env.fetchOrNull("GITHUB_TOKEN") }
+    dryRun = providers.provider {
+        sc.properties.getAs<Boolean>("publish.dry_run") || (publishRelease && !releaseToken.isPresent)
+    }
+
+    type = ReleaseType.of(sc.properties["publish.status"])
     version = sc.properties["mod.version"]
     displayName = "${sc.properties["mod.name"]} ${sc.properties["mod.version"]}"
     changelog = providers.fileContents(layout.projectDirectory.file("CHANGELOG-latest.md")).asText
 
-    github {
-        accessToken = token
+    // The release itself; the jars are attached by publishGithub of every version (parent(...) in build.*.gradle.kts)
+    if (publishRelease) github {
+        accessToken = releaseToken
         repository = "UtherHel/effectification"
         commitish = "main"
         tagName = "v${sc.properties["mod.version"]}"
         allowEmptyFiles = true
+    }
+}
+
+// The publish tasks hold the access tokens: keep them out of the configuration cache
+tasks.withType<me.modmuss50.mpp.PublishModTask>().configureEach {
+    notCompatibleWithConfigurationCache("holds access tokens")
+}
+
+// allowEmptyFiles is only there for the parent release: refuse to create it when no version attaches its jars
+if (publishRelease) tasks.named("publishGithub") {
+    val graph = gradle.taskGraph
+    doFirst {
+        if (graph.allTasks.none { it.name == "publishGithub" && it.path != ":publishGithub" }) {
+            throw GradleException("publishGithub of the root project would create a release with no files; run publishMods or the versions' publishGithub")
+        }
     }
 }
 

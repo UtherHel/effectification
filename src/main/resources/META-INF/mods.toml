@@ -1,12 +1,14 @@
 modLoader = "javafml"
 loaderVersion = "[47,)"
 license = "MIT"
+issueTrackerURL = "https://github.com/UtherHel/effectification/issues"
 
 [[mods]]
 logoFile = "assets/${id}/icon.png"
 modId = "${id}"
 version = "${version}"
 displayName = "${name}"
+displayURL = "https://github.com/UtherHel/effectification"
 authors = "UtherHel"
 description = '''
 Unifies similar effects from different mods to prevent duplication and improve compatibility.

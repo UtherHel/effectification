@@ -65,11 +65,6 @@ gradle.lifecycle.beforeProject {
             forRepository { maven(url) { name = alias } }
             filter { groups.forEach(::includeGroup) }
         }
-        strictMaven("https://www.cursemaven.com", "CurseForge", "curse.maven")
-        strictMaven("https://api.modrinth.com/maven", "Modrinth", "maven.modrinth")
-        strictMaven("https://maven.fzzyhmstrs.me/", "FzzyMaven", "me.fzzyhmstrs")
-        // Mod Menu - transitive dependency of Fzzy Config on Fabric
-        strictMaven("https://maven.terraformersmc.com/releases", "TerraformersMC", "com.terraformersmc")
         strictMaven("https://maven.kikugie.dev/snapshots", "KikuGie Snapshots", "dev.kikugie.fletching-table")
     }
 }

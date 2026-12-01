@@ -3,7 +3,8 @@
 - An editor in the game for operators: `/effectification gui` lists every mapping file, edits each mapping and searches all effects; your files go into a data pack of the world
 - The server sends its mappings to every player, so names, icons and levels of converted effects match on the client
 - Minecraft 26.1, 26.2 and 26.3 support (Fabric and NeoForge)
-- Minecraft 1.20.4, 1.20.5 - 1.20.6, 1.21.2 - 1.21.3, 1.21.4, 1.21.5, 1.21.6 - 1.21.8, 1.21.9 - 1.21.10 and 1.21.11 support (Fabric and NeoForge)
+- Minecraft 1.20.4, 1.20.5 - 1.20.6, 1.21.2 - 1.21.3, 1.21.4, 1.21.5, 1.21.9 - 1.21.10 and 1.21.11 support (Fabric and NeoForge); 1.21.6 - 1.21.8 on Fabric, 1.21.7 - 1.21.8 on NeoForge
+- All supported versions: Fabric 1.20.1 and 1.20.4 - 26.3, Forge 1.20.1, NeoForge 1.20.4 - 1.20.6, 1.21.1 - 1.21.5 and 1.21.7 - 26.3
 
 ### Changed
 - Fzzy Config is no longer needed. The settings of 2.0 (`config/effectification/effectification.toml`) are moved on the first start: static mappings to `config/effectification/static_mappings.json`, your own mappings to `config/effectification/mappings/converted.json`, the log level to `config/effectification/effectification.json`

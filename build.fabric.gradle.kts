@@ -92,6 +92,7 @@ tasks {
             register("version", "mod.version")
             register("minecraft", "mod.mc_compat")
             register("loader", "mod.loader_compat")
+            register("fabric_api", "deps.fabric_api")
             put("java", requiredJava.majorVersion)
         }
         inputs.property("java", requiredJava.majorVersion)
@@ -113,17 +114,20 @@ tasks {
 }
 
 publishMods {
-    val modrinthToken: String? = env.fetchOrNull("MODRINTH_TOKEN")
     val publishMr: Boolean = sc.properties.getAs("publish.modrinth")
-    val curseforgeToken: String? = env.fetchOrNull("CURSEFORGE_TOKEN")
     val publishCf: Boolean = sc.properties.getAs("publish.curseforge")
-    val releaseToken: String? = env.fetchOrNull("GITHUB_TOKEN")
     val publishRelease: Boolean = sc.properties.getAs("publish.github")
+    // Read only when a publish task asks for them, never while configuring other builds
+    val modrinthToken = providers.provider { env.fetchOrNull("MODRINTH_TOKEN") }
+    val curseforgeToken = providers.provider { env.fetchOrNull("CURSEFORGE_TOKEN") }
+    val releaseToken = providers.provider { env.fetchOrNull("GITHUB_TOKEN") }
 
-    dryRun = sc.properties.getAs<Boolean>("publish.dry_run")
-        || (publishMr && modrinthToken == null)
-        || (publishCf && curseforgeToken == null)
-        || (publishRelease && releaseToken == null)
+    dryRun = providers.provider {
+        sc.properties.getAs<Boolean>("publish.dry_run")
+            || (publishMr && !modrinthToken.isPresent)
+            || (publishCf && !curseforgeToken.isPresent)
+            || (publishRelease && !releaseToken.isPresent)
+    }
     type = ReleaseType.of(sc.properties["publish.status"])
     file = loomx.modJar.flatMap { it.archiveFile }
     additionalFiles.from(loomx.modSourcesJar.flatMap { it.archiveFile })
@@ -151,4 +155,9 @@ publishMods {
         accessToken = releaseToken
         parent(rootProject.tasks.named("publishGithub"))
     }
+}
+
+// The publish tasks hold the access tokens: keep them out of the configuration cache
+tasks.withType<me.modmuss50.mpp.PublishModTask>().configureEach {
+    notCompatibleWithConfigurationCache("holds access tokens")
 }
