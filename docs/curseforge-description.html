@@ -1,0 +1,152 @@
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/banner.webp" alt="Effectification" width="1536" height="512"></p>
+<p style="text-align: center;"><a href="https://www.curseforge.com/minecraft/mc-mods/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/curseforge.webp" alt="CurseForge" width="222" height="40"></a> <a href="https://modrinth.com/mod/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/modrinth.webp" alt="Modrinth" width="188" height="40"></a> <a href="https://github.com/UtherHel/effectification"><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/github.webp" alt="GitHub" width="144" height="40"></a></p>
+<p><strong>Bleeding is bleeding.</strong> Three mods add Bleeding, two add Stun, and each checks only its own: an immunity from one does nothing against another, and two of them stack on the same mob. Effectification turns an effect of one mod into the matching effect of another, so every mod sees the same effect.</p>
+<p>Minecraft versions:</p>
+<ul>
+<li>Fabric: 1.20.1 and 1.20.4 - 26.3</li>
+<li>Forge: 1.20.1</li>
+<li>NeoForge: 1.20.4 - 1.20.6, 1.21.1 - 1.21.5 and 1.21.7 - 26.3</li>
+</ul>
+<p>Install Effectification 2.2.0 or newer on the server and on every client: on Forge and NeoForge, a player with an incompatible version can't join. Fabric needs Fabric API. For single player, just install it.</p>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-features.webp" alt="Features" width="1536" height="88"></p>
+<ul>
+<li><strong>One effect for all mods.</strong> When a mod applies the source effect, the target effect is applied instead. Mods that look for the source effect find the target, so the immunities and cures of both mods work.</li>
+<li><strong>Mapping files are data pack files.</strong> Ship them with a modpack, change them per world, apply changes with <code>/reload</code>.</li>
+<li><strong>Patterns with <code>*</code>.</strong> <code>*:bleeding*</code> catches the Bleeding of every mod. <code>exclude</code> leaves out the immunities.</li>
+<li><strong>Fallbacks.</strong> List several effects in <code>targets</code>: the first installed one is used.</li>
+<li><strong>Level.</strong> <code>amplifierMultiplier</code> scales the level of the converted effect.</li>
+<li><strong>Mode.</strong> <code>mode</code> sets whether the source mod still sees the effect, or changes only the name and icon.</li>
+<li><strong>Per-tick actions.</strong> <code>extraApplyEffectTick</code> runs another effect's per-tick action as well, for its particles or sounds. <code>discardEffectTick</code> turns an effect's per-tick action off.</li>
+<li><strong>An editor in the game.</strong> <code>/effectification gui</code>, for operators (permission level 2), with a search for effects. Changes apply at once.</li>
+<li><strong>Mistakes are reported in the log</strong> with the file and the mapping: a typo in an Effect ID, an unknown field or mode.</li>
+<li><strong>Ready-made mappings</strong> for effects that several mods add, see below.</li>
+</ul>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-how-to-use.webp" alt="How to use" width="1536" height="88"></p>
+<p>Install it and play: the ready-made mappings work without any setup. A Stun from Goety or Alex's Caves is applied as Relics' Stun, and Relics' immunity protects from all of them.</p>
+<p><strong>Ready-made mappings.</strong> Effects:</p>
+<ul>
+<li>Bleeding</li>
+<li>Stun</li>
+<li>Freeze (Frozen, Frosted)</li>
+<li>Chill</li>
+<li>Immolate</li>
+<li>Confusion</li>
+<li>Knowledge</li>
+<li>Sapped</li>
+<li>Lava Vision</li>
+</ul>
+<p>Mods whose effect IDs are in the ready-made mappings:</p>
+<ul>
+<li>Majrusz's Progressive Difficulty</li>
+<li>Apothic Attributes (<code>attributeslib</code>, <code>apothic_attributes</code>)</li>
+<li>Valoria</li>
+<li>Relics</li>
+<li>Alex's Caves</li>
+<li>Alex's Mobs</li>
+<li>Mowzie's Mobs</li>
+<li>More RPG Classes (<code>more_rpg_classes</code>, <code>mrpg_lib</code>)</li>
+<li>Iron's Spells 'n Spellbooks</li>
+<li>Goety</li>
+<li>Nether Depths Upgrade</li>
+</ul>
+<p>The patterns also catch effects with these names from other mods. If none of a mapping's targets is installed, the mapping does nothing.</p>
+<p><strong>To add a mapping:</strong></p>
+<ul>
+<li>In the game: <code>/effectification gui</code> (operators, permission level 2). The editor saves into the world's data pack <code>datapacks/effectification_gui</code> and applies the change at once.</li>
+<li>For every world: put a file into <code>config/effectification/mappings/</code>, then run <code>/reload</code>.</li>
+<li>In a data pack: put a file into <code>data/&lt;namespace&gt;/effectification/mappings/</code> (the data pack needs a <code>pack.mcmeta</code>), then run <code>/reload</code>.</li>
+</ul>
+<p>For example, <code>config/effectification/mappings/stun.json</code>:</p>
+<pre>{
+  "mappings": [
+    {
+      "source": "*:stun*",
+      "exclude": ["*:stun*_resistance", "*:stun*_immunity"],
+      "targets": ["relics:stun", "alexscaves:stunned"]
+    }
+  ]
+}
+</pre>
+<p>Every Stun except the resistances and immunities becomes Relics' Stun, or Alex's Caves' Stunned when Relics is not installed. The built-in Stun mapping already does this: use the example as a template for your own effects.</p>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-settings.webp" alt="Settings" width="1536" height="88"></p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>If left out</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>source</code> / <code>sources</code></td>
+<td>-</td>
+<td>the source effect: an Effect ID, or a pattern with <code>*</code> (<code>somemod:*</code> is every effect of one mod; <code>*:*</code> is not allowed)</td>
+</tr>
+<tr>
+<td><code>exclude</code></td>
+<td>none</td>
+<td>Effect IDs or patterns that the source skips</td>
+</tr>
+<tr>
+<td><code>target</code> / <code>targets</code></td>
+<td>-</td>
+<td>the target effect; with several, the first installed one</td>
+</tr>
+<tr>
+<td><code>amplifierMultiplier</code></td>
+<td>1</td>
+<td>multiplies the levels above I, rounded: with <code>2</code>, level II becomes III and level III becomes V; level I stays I. The highest level is 256. <code>0</code> makes every level I</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>bidirectional</code></td>
+<td><code>bidirectional</code>: mods that look for the source effect find the target. <code>unidirectional</code>: they don't, so the source mod stops reacting to it; removing the source effect (milk, <code>/effect clear</code>, other mods) still removes the target. <code>onlyVisualChange</code>: the effect stays as it was, and the target's name and icon are shown</td>
+</tr>
+<tr>
+<td><code>extraApplyEffectTick</code></td>
+<td>none</td>
+<td>effects whose per-tick action also runs while the effect of this mapping is active, for their particles or sounds; patterns allowed</td>
+</tr>
+<tr>
+<td><code>discardEffectTick</code></td>
+<td>none</td>
+<td>effects whose per-tick action is turned off. The effect itself stays, and mods still see it. Works on every mob and player while the mapping is loaded, whether or not the effect came through this mapping; patterns allowed</td>
+</tr>
+</tbody>
+</table>
+<p>A per-tick action is what an effect does while it lasts, such as the damage of Poison or the healing of Regeneration.</p>
+<p><strong>Chains.</strong> If A becomes B and B becomes C, A becomes C, and the <code>amplifierMultiplier</code> values along the chain are multiplied. A loop (A becomes B, B becomes A) is ignored, with a warning in the log.</p>
+<p><strong>Which mapping wins</strong> when several match an effect:</p>
+<ul>
+<li>A mapping with an exact Effect ID as the source wins over a pattern.</li>
+<li>Between two exact mappings, or between two patterns, the one read later wins.</li>
+<li>A mapping file wins over a static mapping of the same kind.</li>
+<li>A static mapping with an exact Effect ID still wins over a pattern from a mapping file.</li>
+</ul>
+<p><strong>Reading order:</strong></p>
+<ol>
+<li>The built-in <code>data/effectification/effectification/mappings/defaults.json</code>.</li>
+<li><code>config/effectification/mappings/*.json</code>, by file name (upper and lower case count as the same).</li>
+<li>The other data pack files <code>data/&lt;namespace&gt;/effectification/mappings/*.json</code>, sorted by the text <code>namespace/path</code>.</li>
+</ol>
+<p>Each file is read from top to bottom. Only files ending in <code>.json</code> in lower case are read. A data pack file with the same namespace and path as another one replaces it, as data packs do. This includes the built-in file: a data pack with its own <code>data/effectification/effectification/mappings/defaults.json</code> replaces the ready-made mappings.</p>
+<p><strong>Static mappings</strong> are for an effect of a mod you removed: its Effect ID becomes the target effect, so old worlds and commands keep working. Put them into <code>config/effectification/static_mappings.json</code> (same format) on the server and on every client, then restart the game.</p>
+<p><strong>Log level</strong> (<code>NONE</code>, <code>ERRORS</code>, <code>WARNINGS</code> by default, <code>ALL</code>): <code>logLevel</code> in <code>config/effectification/effectification.json</code>.</p>
+<p><strong>Coming from 2.0?</strong> On the first start, the old <code>config/effectification/effectification.toml</code> is converted:</p>
+<ul>
+<li>static mappings go to <code>config/effectification/static_mappings.json</code></li>
+<li>your own mappings go to <code>config/effectification/mappings/converted.json</code> (the old built-in ones are left out: the ready-made mappings replace them)</li>
+<li><code>logLevel</code> goes to <code>config/effectification/effectification.json</code></li>
+<li>the old file is kept as <code>effectification.toml.old</code></li>
+<li>if something can't be written, the old file stays, the log says why, and the conversion runs again at the next start</li>
+</ul>
+<p>Fzzy Config is no longer needed.</p>
+<p><strong>Same idea, for attributes:</strong> <a href="https://modrinth.com/mod/attributification">Attributification</a>.</p>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-support.webp" alt="Support" width="1536" height="88"></p>
+<p>To play on your own server with friends: BisectHosting gives 25% off your first purchase through my link, and I get a small commission.</p>
+<p><a href="https://url-shortener.curseforge.com/E6jmh"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/hosting/bisecthosting.gif" alt="BisectHosting: 25% off your first purchase" width="837" height="80"></a></p>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/title-license.webp" alt="License" width="1536" height="88"></p>
+<p>MIT License: free to use, modify, share and include in modpacks, as long as the copyright notice stays with it. See <a href="https://github.com/UtherHel/effectification/blob/main/LICENSE">LICENSE</a>.</p>
+<p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+<p><img src="https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/divider.webp" alt="Divider" width="1536" height="112"></p>
