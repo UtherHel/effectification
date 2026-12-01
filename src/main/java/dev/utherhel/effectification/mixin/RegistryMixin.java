@@ -114,15 +114,13 @@ public abstract class RegistryMixin<T> {
             return new int[]{0, 1};
         }
         
-        return processSourcePattern(mapping.getSourceEffect(), targetHolder, targetId, unifier);
+        return processSourcePattern(mapping.getMainPattern(), targetHolder);
     }
     
-    private int[] processSourcePattern(String sourcePattern, Holder.Reference<T> targetHolder, 
-                                       String targetId, EffectUnifier unifier) {
+    private int[] processSourcePattern(String sourcePattern, Holder.Reference<T> targetHolder) {
+        // a wildcard only matches registered effects, and those keep their ids: they are converted at runtime
         if (!sourcePattern.contains("*")) {
             String id = sourcePattern.trim();
-            int bang = id.indexOf('!');
-            if (bang >= 0) id = id.substring(0, bang).trim();
             if (EffectUtils.getEffectByName(id) != null) {
                 // a registered effect keeps its id; it is converted at runtime, like a dynamic mapping
                 EffectificationLogger.info("[Registry] " + id + " is a registered effect: it is converted at runtime");
@@ -131,9 +129,7 @@ public abstract class RegistryMixin<T> {
             boolean success = injectSingleAlias(id, targetHolder);
             return new int[]{success ? 1 : 0, success ? 0 : 1};
         }
-        
-        int injected = injectWildcardAliases(sourcePattern, targetHolder, targetId, unifier);
-        return new int[]{injected, 0};
+        return new int[]{0, 0};
     }
     
     private void logResults(int injected, int failed) {
@@ -145,12 +141,13 @@ public abstract class RegistryMixin<T> {
         }
     }
     
-    private int injectWildcardAliases(String sourcePattern, Holder.Reference<T> targetHolder, 
-                                      String targetId, EffectUnifier unifier) {
-        // a wildcard only matches registered effects, and those keep their ids: they are converted at runtime
-        return 0;
-    }
-    
+    /**
+     * Makes an id that no mod registers resolve to the target: by name and by key only (byLocation, byKey). The id is
+     * not given a numeric id and the target keeps its own name (byId, byValue, getKey), so the alias only serves
+     * lookups by name (commands, data packs, saved effects) and is not written back: a saved effect is stored under
+     * the target. The vanilla Registry has no alias API on Fabric and Forge 1.20.1; NeoForge's Registry.addAlias
+     * would do the same through its own API but runs at registration, before the mappings are read.
+     */
     private boolean injectSingleAlias(String sourceId, Holder.Reference<T> targetHolder) {
         try {
             //? if >=1.21 {

@@ -1,5 +1,6 @@
 package dev.utherhel.effectification.config;
 
+import dev.utherhel.effectification.Effectification;
 import dev.utherhel.effectification.util.EffectUtils;
 import java.util.ArrayList;
 import java.util.List;
@@ -93,13 +94,26 @@ public final class EffectMappingEntry {
         return targetEffects;
     }
 
-    /** The first installed target, or null when none is. */
+    /**
+     * The first installed target, or null when none is. A missing target is cached only once the effect registry is
+     * complete: before that, a mod may still register it.
+     */
     public MobEffect getResolvedTargetEffect() {
         if (!targetEffectResolved) {
-            resolvedTargetEffect = EffectUtils.getFirstAvailableEffect(targetEffects);
-            targetEffectResolved = true;
+            MobEffect found = EffectUtils.getFirstAvailableEffect(targetEffects);
+            resolvedTargetEffect = found;
+            if (found != null || Effectification.isEffectRegistryReady()) {
+                targetEffectResolved = true;
+            }
         }
         return resolvedTargetEffect;
+    }
+
+    /** Forgets the resolved target and the match cache (the effect registry changed). */
+    public void clearResolvedTarget() {
+        targetEffectResolved = false;
+        resolvedTargetEffect = null;
+        matchCache.clear();
     }
 
     public double getAmplifierMultiplier() {
@@ -143,6 +157,11 @@ public final class EffectMappingEntry {
         return mainPattern.contains("*");
     }
 
+    /** The source pattern is too broad to use ({@code *:*}, {@code **:*}, ...): it never matches. */
+    public boolean isDangerous() {
+        return isDangerousPattern(mainPattern);
+    }
+
     public boolean matches(String effectId) {
         if (effectId == null) {
             return false;
@@ -157,18 +176,70 @@ public final class EffectMappingEntry {
     }
 
     private boolean performMatch(String effectId) {
-        if (mainPattern.equals(effectId)) {
+        return matchesMainAndExclusions(effectId, mainPattern, exclusionPatterns);
+    }
+
+    private static boolean matchesMainAndExclusions(String effectId, String main, List<String> exclusions) {
+        if (main.equals(effectId)) {
             return true;
         }
-        if (!mainPattern.contains("*") || !matchesPattern(effectId, mainPattern)) {
+        if (!main.contains("*") || !matchesPattern(effectId, main)) {
             return false;
         }
-        for (String exclusion : exclusionPatterns) {
+        for (String exclusion : exclusions) {
             if (matchesPattern(effectId, exclusion)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Whether {@code effectId} matches a full source: an id or a pattern, followed by {@code !} exceptions
+     * ({@code "mod:* !mod:a !mod:b*"}). The one implementation of source matching; {@link #matches} caches it.
+     */
+    public static boolean matchesSource(String effectId, String source) {
+        if (effectId == null || source == null) {
+            return false;
+        }
+        String trimmed = source.trim();
+        int bang = trimmed.indexOf('!');
+        if (bang < 0) {
+            return matchesMainAndExclusions(effectId, trimmed, List.of());
+        }
+        List<String> exclusions = new ArrayList<>();
+        for (String part : trimmed.substring(bang + 1).split("!")) {
+            if (!part.trim().isEmpty()) exclusions.add(part.trim());
+        }
+        return matchesMainAndExclusions(effectId, trimmed.substring(0, bang).trim(), exclusions);
+    }
+
+    /** {@code pattern} with every run of {@code *} collapsed into one. */
+    public static String normalizePattern(String pattern) {
+        if (pattern == null || !pattern.contains("**")) {
+            return pattern;
+        }
+        StringBuilder sb = new StringBuilder(pattern.length());
+        char previous = 0;
+        for (int i = 0; i < pattern.length(); i++) {
+            char ch = pattern.charAt(i);
+            if (ch == '*' && previous == '*') continue;
+            sb.append(ch);
+            previous = ch;
+        }
+        return sb.toString();
+    }
+
+    /**
+     * A pattern whose namespace and path are both only {@code *} ({@code *:*}, {@code **:*}, ...): it would match every
+     * effect of every mod, so it is never used. {@code modid:*} (every effect of one mod) is allowed.
+     */
+    public static boolean isDangerousPattern(String pattern) {
+        if (pattern == null) {
+            return false;
+        }
+        String[] parts = splitEffectId(normalizePattern(pattern.trim()));
+        return parts.length == 2 && parts[0].equals("*") && parts[1].equals("*");
     }
 
     /** Whether {@code effectId} matches {@code pattern}: an exact id, or {@code namespace:path} with {@code *}. */
@@ -182,12 +253,12 @@ public final class EffectMappingEntry {
         if (!pattern.contains("*")) {
             return false;
         }
+        String normalized = normalizePattern(pattern);
         String[] effectParts = splitEffectId(effectId);
-        String[] patternParts = splitEffectId(pattern);
+        String[] patternParts = splitEffectId(normalized);
         if (effectParts.length == 0 || patternParts.length == 0) {
             return false;
         }
-        // *:* would convert every effect of every mod; modid:* (every effect of one mod) is allowed
         if (patternParts[0].equals("*") && patternParts[1].equals("*")) {
             return false;
         }
@@ -197,8 +268,7 @@ public final class EffectMappingEntry {
     private static String[] splitEffectId(String id) {
         int colon = id.indexOf(':');
         if (colon <= 0 || colon == id.length() - 1) {
-            return new String[0];
-        }
+            return new String[0];        }
         return new String[] {id.substring(0, colon), id.substring(colon + 1)};
     }
 
