@@ -67,8 +67,8 @@ public abstract class LivingEntityMixin {
      *
      * <p>The attribute modifiers move with the effect: the source's modifiers, saved as permanent modifiers and
      * already read back (LivingEntity reads its attributes before its effects on every supported version), are taken
-     * off and the target's are put on at its final level. Only the attribute map changes: no onEffectAdded, no
-     * packets, as the entity may not be in a world yet.
+     * off and the target's are put on at its final level. Only the attribute map (and the health, kept within the
+     * new max health) changes: no onEffectAdded, no packets, as the entity may not be in a world yet.
      */
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void effectification$convertLoaded(CallbackInfo ci) {
@@ -111,6 +111,10 @@ public abstract class LivingEntityMixin {
             // the target may have been active already, or reached by several sources: its level is the merged one
             effectification$removeModifiers(entity, active);
             effectification$addModifiers(entity, active);
+        }
+        // the health was read before this, against the source's max health (Health Boost): keep it within the new one
+        if (entity.getHealth() > entity.getMaxHealth()) {
+            entity.setHealth(entity.getMaxHealth());
         }
     }
 

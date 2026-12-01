@@ -62,21 +62,21 @@ final class Scenarios {
      * The format of the saved effects and attributes changes with the version.
      */
     //? if >=1.21.2 {
-    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+    /*private static final String LEGACY_PIG_NBT = "Health:18f,active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
         + "attributes:[{id:\"minecraft:max_health\",base:10d,modifiers:[{id:\"minecraft:effect.health_boost\",amount:8d,operation:\"add_value\"}]}]";
     *///?} else if >=1.21 {
-    private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+    private static final String LEGACY_PIG_NBT = "Health:18f,active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
         + "attributes:[{id:\"minecraft:generic.max_health\",base:10d,modifiers:[{id:\"minecraft:effect.health_boost\",amount:8d,operation:\"add_value\"}]}]";
     //?} else if >=1.20.5 {
-    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+    /*private static final String LEGACY_PIG_NBT = "Health:18f,active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
         + "attributes:[{id:\"minecraft:generic.max_health\",base:10d,modifiers:[{uuid:[I;1567558562,294012588,-1198078436,1559140812],"
         + "name:\"effect.minecraft.health_boost 1\",amount:8d,operation:\"add_value\"}]}]";
     *///?} else if >=1.20.2 {
-    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+    /*private static final String LEGACY_PIG_NBT = "Health:18f,active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
         + "Attributes:[{Name:\"minecraft:generic.max_health\",Base:10d,Modifiers:[{UUID:[I;1567558562,294012588,-1198078436,1559140812],"
         + "Name:\"effect.minecraft.health_boost 1\",Amount:8d,Operation:0}]}]";
     *///?} else {
-    /*private static final String LEGACY_PIG_NBT = "ActiveEffects:[{Id:21,Amplifier:1b,Duration:2400}],"
+    /*private static final String LEGACY_PIG_NBT = "Health:18f,ActiveEffects:[{Id:21,Amplifier:1b,Duration:2400}],"
         + "Attributes:[{Name:\"minecraft:generic.max_health\",Base:10d,Modifiers:[{UUID:[I;1567558562,294012588,-1198078436,1559140812],"
         + "Name:\"effect.minecraft.health_boost 1\",Amount:8d,Operation:0}]}]";
     *///?}
@@ -334,6 +334,11 @@ final class Scenarios {
                 })
                 .check("loaded_source_modifier_removed", srv -> Probe.near("max health of a pig whose saved"
                     + " health_boost II (+8) was converted", pig(srv, LOADED).getAttribute(Attributes.MAX_HEALTH).getValue(), 10, 1e-6))
+                .check("loaded_health_clamped", srv -> {
+                    LivingEntity p = pig(srv, LOADED);
+                    return p.getHealth() <= p.getMaxHealth() + 1e-6 ? null
+                        : "the saved health 18 is above the converted max health: " + p.getHealth() + " > " + p.getMaxHealth();
+                })
                 .check("loaded_target_modifier_added", srv -> Probe.near("movement speed of a pig with the loaded"
                     + " slowness III (0.25 x (1 - 0.45))", pig(srv, LOADED).getAttribute(Attributes.MOVEMENT_SPEED).getValue(),
                     0.25 * (1 - 0.45), 1e-6))
