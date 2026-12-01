@@ -56,9 +56,9 @@ final class ClientScenarios {
                 .run(mc -> SelfTest.raise(SelfTest.EDITOR_DONE))
                 .until("the server to take operator rights", 20 * 60, mc -> SelfTest.flag(SelfTest.DEOPPED))
                 .run(mc -> {
-                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks.saveFile(
+                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks().saveFile(
                         "effectification/mt_noop.json", "{\"mappings\": []}");
-                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks.deleteFile("effectification/mt_keep.json");
+                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks().deleteFile("effectification/mt_keep.json");
                 })
                 .waitTicks(10)
                 .run(mc -> SelfTest.raise(SelfTest.NOOP_SENT))

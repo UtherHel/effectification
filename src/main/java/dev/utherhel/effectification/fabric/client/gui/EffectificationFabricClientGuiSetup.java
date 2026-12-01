@@ -90,6 +90,12 @@ public final class EffectificationFabricClientGuiSetup
                 });
             }
         );
+        // The answer to a save or delete request
+        ClientPlayNetworking.registerGlobalReceiver(
+            MappingFileResultPayload.ID,
+            (payload, context) -> context.client().execute(() -> MappingsScreen.deliverFileResult(
+                payload.fileId(), payload.delete(), payload.ok(), payload.messageKey(), payload.detail()))
+        );
         // The server's mappings: client-side values and tooltips use them; they go when leaving the server
         ClientPlayNetworking.registerGlobalReceiver(
             SyncMappingsPayload.ID,
@@ -110,6 +116,7 @@ import dev.utherhel.effectification.client.gui.MappingsScreen;
 import dev.utherhel.effectification.network.EffectsListPayload;
 import dev.utherhel.effectification.network.DeleteMappingFilePayload;
 import dev.utherhel.effectification.network.MappingFileContentPayload;
+import dev.utherhel.effectification.network.MappingFileResultPayload;
 import dev.utherhel.effectification.network.MappingFilesListPayload;
 import dev.utherhel.effectification.network.OpenGuiPayload;
 import dev.utherhel.effectification.network.RequestEffectsListPayload;
@@ -176,6 +183,12 @@ public final class EffectificationFabricClientGuiSetup implements ClientModIniti
         ClientPlayNetworking.registerGlobalReceiver(EffectsListPayload.ID, (client, handler, buf, responseSender) -> {
             EffectsListPayload payload = EffectsListPayload.decode(buf);
             client.execute(() -> MappingsScreen.deliverEffects(payload.effects()));
+        });
+
+        // The answer to a save or delete request
+        ClientPlayNetworking.registerGlobalReceiver(MappingFileResultPayload.ID, (client, handler, buf, responseSender) -> {
+            MappingFileResultPayload p = MappingFileResultPayload.decode(buf);
+            client.execute(() -> MappingsScreen.deliverFileResult(p.fileId(), p.delete(), p.ok(), p.messageKey(), p.detail()));
         });
 
         // The server's mappings: client-side values and tooltips use them; they go when leaving the server

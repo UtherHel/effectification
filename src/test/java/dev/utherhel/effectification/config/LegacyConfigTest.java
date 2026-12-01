@@ -109,15 +109,13 @@ class LegacyConfigTest {
         Files.writeString(converted(), mine);
         write(LegacyConfig.TOML, TOML);
         LegacyConfig.migrate(dir);
-        assertEquals(mine, Files.readString(staticFile()));
-        assertEquals(mine, Files.readString(converted()));
+        // the existing files are merged into, never replaced: the user's own mappings stay first
+        assertTrue(read(staticFile()).get(0).matches("mine:mine"));
+        assertTrue(read(converted()).get(0).matches("mine:mine"));
         assertTrue(Files.exists(dir.resolve(LegacyConfig.TOML + ".old")), "nothing is deleted: the mappings stay in .old");
     }
 
     @Test
-    @Disabled("Known data loss: when static_mappings.json / mappings/converted.json already hold mappings, the TOML's "
-        + "mappings are not merged; the TOML is still renamed to .old and only a warning is logged. Enable once "
-        + "LegacyConfig merges (or keeps the TOML in place).")
     void existingFilesAreMergedNotDropped() throws IOException {
         String mine = "{\"mappings\": [{\"source\": \"mine:mine\", \"targets\": [\"t:t\"]}]}";
         write(EffectificationConfig.STATIC_FILE, mine);

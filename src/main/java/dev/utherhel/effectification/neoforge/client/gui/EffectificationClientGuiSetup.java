@@ -108,6 +108,10 @@ public final class EffectificationClientGuiSetup {
             EffectificationPayloadHandler.onEffectsList = payload -> {
                 MappingsScreen.deliverEffects(payload.effects());
             };
+
+            // ── MappingFileResultPayload → the answer to a save or delete ──
+            EffectificationPayloadHandler.onMappingFileResult = payload -> MappingsScreen.deliverFileResult(
+                payload.fileId(), payload.delete(), payload.ok(), payload.messageKey(), payload.detail());
         });
     }
 }

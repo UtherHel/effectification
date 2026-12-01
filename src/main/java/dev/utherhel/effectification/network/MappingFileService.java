@@ -316,11 +316,7 @@ public final class MappingFileService {
      * nothing the editor saves would be loaded.
      */
     private static void ensureWorldDatapackMeta(MinecraftServer server) throws IOException {
-        Path meta = worldDatapackRoot(server).resolve("pack.mcmeta");
-        if (Files.exists(meta)) return;
-        JsonObject root = new JsonObject();
-        root.add("pack", DatapackMeta.worldPack("Effectification GUI mappings"));
-        writeAtomically(meta, new GsonBuilder().setPrettyPrinting().create().toJson(root).getBytes(StandardCharsets.UTF_8));
+        DatapackMeta.ensureWorldPack(worldDatapackRoot(server).resolve("pack.mcmeta"), "Effectification GUI mappings");
     }
 
     /** Writes to a temporary file in the same folder, then moves it over {@code target}. */

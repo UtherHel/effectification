@@ -53,6 +53,7 @@ public final class EffectificationClientGuiSetup {
         EffectificationPayloadHandler.filesListHandler = p -> MappingsScreen.deliverFilesList(p.files());
         EffectificationPayloadHandler.fileContentHandler = (n, c) -> MappingsScreen.deliverFileContent(n, c);
         EffectificationPayloadHandler.effectsHandler = MappingsScreen::deliverEffects;
+        EffectificationPayloadHandler.fileResultHandler = p -> MappingsScreen.deliverFileResult(p.fileId(), p.delete(), p.ok(), p.messageKey(), p.detail());
 
         // the server's mappings stop applying when the client leaves the server
         //? if forge {
