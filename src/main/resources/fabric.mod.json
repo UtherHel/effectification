@@ -3,7 +3,7 @@
   "id": "${id}",
   "version": "${version}",
   "name": "${name}",
-  "description": "Unifies similar effects from different mods to prevent duplication and improve compatibility.",
+  "description": "Turns the same effect from different mods (Bleeding, Stun, Freeze...) into one, so immunities and cures work across mods.",
   "authors": [
     "UtherHel"
   ],
