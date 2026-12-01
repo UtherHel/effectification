@@ -1,10 +1,6 @@
 ![Effectification](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/banner.webp)
 
-<p style="text-align:center">
-<a href="https://www.curseforge.com/minecraft/mc-mods/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/curseforge.webp" alt="CurseForge" height="40"></a>
-<a href="https://modrinth.com/mod/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/modrinth.webp" alt="Modrinth" height="40"></a>
-<a href="https://github.com/UtherHel/effectification"><img src="https://raw.githubusercontent.com/UtherHel/assets/main/buttons/github.webp" alt="GitHub" height="40"></a>
-</p>
+[![CurseForge](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/curseforge.webp)](https://www.curseforge.com/minecraft/mc-mods/effectification) [![Modrinth](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/modrinth.webp)](https://modrinth.com/mod/effectification) [![GitHub](https://raw.githubusercontent.com/UtherHel/effectification/main/docs/desc/buttons/github.webp)](https://github.com/UtherHel/effectification)
 
 **Bleeding is bleeding.** Three mods add Bleeding, two add Stun, and each checks only its own: an immunity from one does nothing against another, and two of them stack on the same mob. Effectification turns an effect of one mod into the matching effect of another, so every mod sees the same effect.
 
