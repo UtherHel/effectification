@@ -55,6 +55,31 @@ final class Scenarios {
     static final String RELOAD_FILE = "datapacks/modtest/data/modtest/effectification/mappings/reload.json";
     static final String EDITOR_FILE = "datapacks/effectification_gui/data/effectification/effectification/mappings/";
     private static final int MINUTE = 20 * 60;
+    static final String LEGACY_FILE = "datapacks/modtest/data/modtest/effectification/mappings/loaded.json";
+    private static final String LOADED = "mt_eff_loaded";
+    /**
+     * A pig saved by an older version: health_boost II still under its own id, with its +8 max health modifier.
+     * The format of the saved effects and attributes changes with the version.
+     */
+    //? if >=1.21.2 {
+    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+        + "attributes:[{id:\"minecraft:max_health\",base:10d,modifiers:[{id:\"minecraft:effect.health_boost\",amount:8d,operation:\"add_value\"}]}]";
+    *///?} else if >=1.21 {
+    private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+        + "attributes:[{id:\"minecraft:generic.max_health\",base:10d,modifiers:[{id:\"minecraft:effect.health_boost\",amount:8d,operation:\"add_value\"}]}]";
+    //?} else if >=1.20.5 {
+    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+        + "attributes:[{id:\"minecraft:generic.max_health\",base:10d,modifiers:[{uuid:[I;1567558562,294012588,-1198078436,1559140812],"
+        + "name:\"effect.minecraft.health_boost 1\",amount:8d,operation:\"add_value\"}]}]";
+    *///?} else if >=1.20.2 {
+    /*private static final String LEGACY_PIG_NBT = "active_effects:[{id:\"minecraft:health_boost\",amplifier:1b,duration:2400}],"
+        + "Attributes:[{Name:\"minecraft:generic.max_health\",Base:10d,Modifiers:[{UUID:[I;1567558562,294012588,-1198078436,1559140812],"
+        + "Name:\"effect.minecraft.health_boost 1\",Amount:8d,Operation:0}]}]";
+    *///?} else {
+    /*private static final String LEGACY_PIG_NBT = "ActiveEffects:[{Id:21,Amplifier:1b,Duration:2400}],"
+        + "Attributes:[{Name:\"minecraft:generic.max_health\",Base:10d,Modifiers:[{UUID:[I;1567558562,294012588,-1198078436,1559140812],"
+        + "Name:\"effect.minecraft.health_boost 1\",Amount:8d,Operation:0}]}]";
+    *///?}
 
     private Scenarios() {
     }
@@ -269,6 +294,63 @@ final class Scenarios {
                     return Effectification.getEffectUnifier().getMapping("minecraft:poison") != null
                         && Effectification.getEffectUnifier().getMapping("minecraft:mining_fatigue") == null ? null
                         : "the restored data pack did not load again";
+                });
+        }
+        // an effect saved by an older version of the mod under its source, with the source's attribute modifier, as a
+        // world from before the conversion has it: loading the entity must convert the effect and move the modifiers
+        if (s.scene("loaded_effects")) {
+            long[] before = {0};
+            s.run(srv -> {
+                try {
+                    java.nio.file.Files.writeString(world(srv, LEGACY_FILE), "{\"mappings\": [{\"source\":"
+                        + " \"minecraft:health_boost\", \"targets\": [\"minecraft:slowness\"], \"amplifierMultiplier\": 2.0}]}");
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                before[0] = Effectification.getEffectUnifierVersion();
+                Probe.cmd(srv, "reload");
+            })
+                .eventually("loaded_mapping_ready", 20 * 30, srv -> {
+                    if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
+                    return Effectification.getEffectUnifier().getMapping("minecraft:health_boost") != null ? null
+                        : "the test mapping health_boost -> slowness did not load";
+                })
+                .run(srv -> {
+                    Probe.cmd(srv, "kill @e[tag=" + LOADED + "]");
+                    Probe.cmd(srv, "summon minecraft:pig 0 -60 8 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:[\""
+                        + LOADED + "\"]," + LEGACY_PIG_NBT + "}");
+                })
+                .waitTicks(5)
+                .check("loaded_converted", srv -> {
+                    LivingEntity p = pig(srv, LOADED);
+                    MobEffectInstance target = null;
+                    for (MobEffectInstance i : p.getActiveEffects()) {
+                        String id = EffectUtils.getEffectId(TestCompat.effect(i.getEffect()));
+                        if ("minecraft:health_boost".equals(id)) return "the saved health_boost is still active: " + effects(p);
+                        if ("minecraft:slowness".equals(id)) target = i;
+                    }
+                    return target != null && target.getAmplifier() == 2 ? null
+                        : "the saved health_boost amplifier 1 x2 should load as slowness amplifier 2: " + effects(p);
+                })
+                .check("loaded_source_modifier_removed", srv -> Probe.near("max health of a pig whose saved"
+                    + " health_boost II (+8) was converted", pig(srv, LOADED).getAttribute(Attributes.MAX_HEALTH).getValue(), 10, 1e-6))
+                .check("loaded_target_modifier_added", srv -> Probe.near("movement speed of a pig with the loaded"
+                    + " slowness III (0.25 x (1 - 0.45))", pig(srv, LOADED).getAttribute(Attributes.MOVEMENT_SPEED).getValue(),
+                    0.25 * (1 - 0.45), 1e-6))
+                .run(srv -> {
+                    Probe.cmd(srv, "kill @e[tag=" + LOADED + "]");
+                    try {
+                        java.nio.file.Files.deleteIfExists(world(srv, LEGACY_FILE));
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    before[0] = Effectification.getEffectUnifierVersion();
+                    Probe.cmd(srv, "reload");
+                })
+                .eventually("loaded_mapping_removed", 20 * 30, srv -> {
+                    if (Effectification.getEffectUnifierVersion() == before[0]) return "the mappings were not read again";
+                    return Effectification.getEffectUnifier().getMapping("minecraft:health_boost") == null ? null
+                        : "the test mapping health_boost -> slowness is still loaded";
                 });
         }
     }

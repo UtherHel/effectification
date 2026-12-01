@@ -64,6 +64,11 @@ public abstract class LivingEntityMixin {
      * Effects saved by older versions of the mod kept the source effect (the conversion was only read through its
      * getters): convert them like added effects. Mappings onto the effect itself are skipped: an effect saved by this
      * version already has its changed level.
+     *
+     * <p>The attribute modifiers move with the effect: the source's modifiers, saved as permanent modifiers and
+     * already read back (LivingEntity reads its attributes before its effects on every supported version), are taken
+     * off and the target's are put on at its final level. Only the attribute map changes: no onEffectAdded, no
+     * packets, as the entity may not be in a world yet.
      */
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void effectification$convertLoaded(CallbackInfo ci) {
@@ -85,6 +90,7 @@ public abstract class LivingEntityMixin {
             MobEffectInstance result = unifier.convertInstance(instance, false);
             if (result != instance) {
                 activeEffects.remove(instance.getEffect());
+                effectification$removeModifiers(entity, instance);
                 if (converted == null) converted = new ArrayList<>();
                 converted.add(result);
             }
@@ -100,6 +106,34 @@ public abstract class LivingEntityMixin {
                 activeEffects.put(result.getEffect(), result);
             }
         }
+        for (MobEffectInstance result : converted) {
+            MobEffectInstance active = activeEffects.get(result.getEffect());
+            // the target may have been active already, or reached by several sources: its level is the merged one
+            effectification$removeModifiers(entity, active);
+            effectification$addModifiers(entity, active);
+        }
+    }
+
+    @Unique
+    private static void effectification$removeModifiers(LivingEntity entity, MobEffectInstance instance) {
+        //? if >=1.20.5 {
+        instance.getEffect().value().removeAttributeModifiers(entity.getAttributes());
+        //?} else if >=1.20.2 {
+        /*instance.getEffect().removeAttributeModifiers(entity.getAttributes());
+        *///?} else {
+        /*instance.getEffect().removeAttributeModifiers(entity, entity.getAttributes(), instance.getAmplifier());
+        *///?}
+    }
+
+    @Unique
+    private static void effectification$addModifiers(LivingEntity entity, MobEffectInstance instance) {
+        //? if >=1.20.5 {
+        instance.getEffect().value().addAttributeModifiers(entity.getAttributes(), instance.getAmplifier());
+        //?} else if >=1.20.2 {
+        /*instance.getEffect().addAttributeModifiers(entity.getAttributes(), instance.getAmplifier());
+        *///?} else {
+        /*instance.getEffect().addAttributeModifiers(entity, entity.getAttributes(), instance.getAmplifier());
+        *///?}
     }
 
     @ModifyVariable(method = "hasEffect", at = @At("HEAD"), argsOnly = true)

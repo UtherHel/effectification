@@ -11,6 +11,7 @@ Draft, from the code review; the version is not set yet.
 - `unidirectional` mappings: removing the source effect (`removeEffect`, milk, commands) removes the converted effect too, while `hasEffect` and `getEffect` of the source still do not find it
 - `onlyVisualChange` shows the target's icon as well as its name
 - `extraApplyEffectTick` runs for infinite effects too
+- Effects saved in worlds from older versions are converted with their attribute modifiers: the source's modifiers (for example the extra health of Health Boost) are taken off and the target's are put on at its level
 - Network packets from clients are checked (size, permissions, values) before the server uses them
 - The editor shows the server's answer when a file is saved, so a failed save is no longer silent
 - The editor no longer loses fields or mappings it does not show when a file is saved
