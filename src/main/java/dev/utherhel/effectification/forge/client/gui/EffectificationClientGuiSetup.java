@@ -22,7 +22,7 @@ public final class EffectificationClientGuiSetup {
     private EffectificationClientGuiSetup() {}
 
     public static void init() {
-        MappingsScreen.callbacks = new MappingsScreen.Callbacks() {
+        MappingsScreen.setCallbacks(new MappingsScreen.Callbacks() {
             @Override
             public void requestFiles() {
                 EffectificationPayloadHandler.CHANNEL.sendToServer(new RequestMappingFilesPayload());
@@ -47,7 +47,7 @@ public final class EffectificationClientGuiSetup {
             public void requestEffectsList() {
                 EffectificationPayloadHandler.CHANNEL.sendToServer(new RequestEffectsListPayload());
             }
-        };
+        });
 
         EffectificationPayloadHandler.openGuiHandler = MappingsScreen::deliverOpen;
         EffectificationPayloadHandler.filesListHandler = p -> MappingsScreen.deliverFilesList(p.files());
@@ -62,7 +62,10 @@ public final class EffectificationClientGuiSetup {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             (net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->
         //?}
-                dev.utherhel.effectification.data.MappingSync.clear());
+                {
+                    dev.utherhel.effectification.data.MappingSync.clear();
+                    MappingsScreen.clearClientState();
+                });
     }
 }
 *///?}

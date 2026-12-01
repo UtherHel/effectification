@@ -53,7 +53,7 @@ public class MappingsScreen extends CompatScreen {
     }
 
     /** Replaced by each loader's client setup; no-op until then. */
-    public static Callbacks callbacks = new Callbacks() {
+    private static Callbacks callbacks = new Callbacks() {
         @Override
         public void requestFiles() {}
 
@@ -78,6 +78,34 @@ public class MappingsScreen extends CompatScreen {
      */
     private static List<String> effectCache = List.of();
 
+    /** Milliseconds a save, delete or file request waits for the server's answer. */
+    private static final long RESPONSE_TIMEOUT_MS = 10_000L;
+    /** Longest server-provided detail shown in a message. */
+    private static final int MAX_DETAIL = 120;
+
+    /** The root screen of the GUI while it (or one of its sub-screens) is open. */
+    private static MappingsScreen active;
+
+    public static void setCallbacks(Callbacks value) {
+        callbacks = value;
+    }
+
+    static Callbacks callbacks() {
+        return callbacks;
+    }
+
+    /** Forgets everything learned from the server: called when the client leaves it. */
+    public static void clearClientState() {
+        effectCache = List.of();
+        if (active != null) {
+            active.pendingOp = null;
+            active.pendingFile = null;
+            active.deferredFile = null;
+            active.deferredJson = null;
+        }
+        active = null;
+    }
+
 
     static List<String> effects() {
         return effectCache;
@@ -90,27 +118,48 @@ public class MappingsScreen extends CompatScreen {
     // ── Static delivery (called from the loader payload handlers) ─────────
 
     public static void deliverOpen() {
+        // A repeated open request must not throw away an editor with unsaved changes.
+        Screen screen = current();
+        if (screen instanceof MappingsScreen root) {
+            root.requestFilesList();
+            return;
+        }
+        if (screen instanceof MappingEditorScreen || screen instanceof MappingEntryScreen
+            || screen instanceof EffectSearchScreen
+            || (active != null && screen instanceof ConfirmScreen)) {
+            return;
+        }
         ClientScreens.open(new MappingsScreen());
     }
 
     public static void deliverFilesList(List<MappingFileEntry> files) {
-        if (current() instanceof MappingsScreen screen) {
-            screen.onFilesList(files);
-        }
+        if (active != null) active.onFilesList(files);
     }
 
     public static void deliverFileContent(String fileName, String json) {
-        if (current() instanceof MappingsScreen screen) {
-            screen.onFileContent(fileName, json);
-        }
+        if (active != null) active.onFileContent(fileName, json);
     }
 
     public static void deliverEffects(List<String> effects) {
         effectCache = List.copyOf(effects);
+        if (current() instanceof EffectSearchScreen search) search.setEffects(effectCache);
+    }
+
+    /**
+     * The server's answer to a save or delete; called on the client thread. Ignored when no
+     * save/delete of that file is waiting. {@code messageKey} is an
+     * {@code effectification.gui.result.*} translation key, {@code detail} an optional addition.
+     */
+    public static void deliverFileResult(String fileId, boolean delete, boolean ok, String messageKey, String detail) {
+        if (active != null) active.onFileResult(fileId, delete, ok, messageKey, detail);
     }
 
     private static Screen current() {
         return ClientScreens.current();
+    }
+
+    private static void show(Screen screen) {
+        ClientScreens.open(screen);
     }
 
     // ── Instance state ────────────────────────────────────────────────────
@@ -129,8 +178,21 @@ public class MappingsScreen extends CompatScreen {
     private Component status = Component.empty();
     private int statusTimer;
 
+    /** False until the server's first file list arrives. */
+    private boolean loaded;
+    /** File whose content was requested and has not arrived yet, or null. */
+    private String pendingFile;
+    private long pendingFileSince;
+    /** A save or delete waiting for the server's answer, or null. */
+    private PendingOp pendingOp;
+    /** File content that arrived while another screen was shown; opened on return. */
+    private String deferredFile, deferredJson;
+
+    private record PendingOp(String fileId, boolean delete, EditorMode mode, long since) {}
+
     public MappingsScreen() {
         super(Component.translatable("gui.effectification.mappings.title"));
+        active = this;
     }
 
     // ── Init ──────────────────────────────────────────────────────────────
@@ -211,7 +273,7 @@ public class MappingsScreen extends CompatScreen {
         bottom.addChild(
             Button.builder(
                 Component.translatable("gui.effectification.mappings.refresh"),
-                b -> callbacks.requestFiles()
+                b -> requestFilesList()
             )
                 .width(64)
                 .build()
@@ -248,9 +310,10 @@ public class MappingsScreen extends CompatScreen {
     /** Keeps button enablement in sync with the current selection. */
     private void refreshButtons() {
         MappingFileEntry selected = selectedFile();
-        editButton.active = selected != null;
-        deleteButton.active = selected != null && selected.editable();
-        createButton.active = !newFileField.getValue().isBlank();
+        boolean idle = pendingFile == null && pendingOp == null;
+        editButton.active = selected != null && idle;
+        deleteButton.active = selected != null && selected.editable() && idle;
+        createButton.active = loaded && idle && !newFileField.getValue().isBlank();
 
         // A read-only file cannot be edited in place, but it can be overridden
         // by a copy in the world datapack — so the button offers that instead.
@@ -292,7 +355,12 @@ public class MappingsScreen extends CompatScreen {
 
     // ── Actions ───────────────────────────────────────────────────────────
 
+    private void requestFilesList() {
+        callbacks.requestFiles();
+    }
+
     private void createFile() {
+        if (!loaded || pendingFile != null || pendingOp != null) return;
         String fileName = MappingFileNames.normalizeTypedName(
             newFileField.getValue()
         );
@@ -320,13 +388,16 @@ public class MappingsScreen extends CompatScreen {
         List<EditableMapping> entries = new ArrayList<>();
         entries.add(new EditableMapping());
         ClientScreens.open(
-            new MappingEditorScreen(this, id, entries, EditorMode.EDIT)
+            new MappingEditorScreen(this, id, entries, null, EditorMode.EDIT)
         );
     }
 
     private void openSelected() {
         MappingFileEntry file = selectedFile();
-        if (file == null) return;
+        if (file == null || pendingFile != null || pendingOp != null) return;
+        pendingFile = file.fileName();
+        pendingFileSince = Util.getMillis();
+        refreshButtons();
         setStatus(Component.translatable("gui.effectification.mappings.loading"));
         callbacks.requestFileContent(file.fileName());
         requestEffectsIfMissing();
@@ -334,18 +405,12 @@ public class MappingsScreen extends CompatScreen {
 
     private void confirmDelete() {
         MappingFileEntry file = selectedFile();
-        if (file == null || !file.editable()) return;
+        if (file == null || !file.editable() || pendingOp != null) return;
         ClientScreens.open(
             new ConfirmScreen(
                 confirmed -> {
                     if (confirmed) {
-                        callbacks.deleteFile(file.fileName());
-                        setStatus(
-                            Component.translatable(
-                                "gui.effectification.mappings.status.deleted"
-                            )
-                        );
-                        callbacks.requestFiles();
+                        beginDelete(file.fileName());
                     }
                     ClientScreens.open(this);
                 },
@@ -361,6 +426,7 @@ public class MappingsScreen extends CompatScreen {
 
     private void onFilesList(List<MappingFileEntry> newFiles) {
         this.files = List.copyOf(newFiles);
+        this.loaded = true;
         String previous = selectedFile() == null
             ? null
             : selectedFile().fileName();
@@ -369,6 +435,16 @@ public class MappingsScreen extends CompatScreen {
     }
 
     private void onFileContent(String fileName, String json) {
+        // Answers for a file nobody waits for any more (another file, a timeout) are dropped.
+        if (pendingFile == null || !pendingFile.equals(fileName)) return;
+        pendingFile = null;
+        refreshButtons();
+        if (current() != this) {
+            // A confirmation or another screen is shown: open the file once the user is back.
+            deferredFile = fileName;
+            deferredJson = json;
+            return;
+        }
         MappingFileEntry file = null;
         for (MappingFileEntry candidate : files) {
             if (candidate.fileName().equals(fileName)) {
@@ -382,34 +458,122 @@ public class MappingsScreen extends CompatScreen {
             ? EditorMode.EDIT
             : EditorMode.OVERRIDE;
 
-        List<EditableMapping> entries;
+        EditableMapping.FileData data;
         try {
-            entries = EditableMapping.parseFile(json);
+            data = EditableMapping.parseFile(json);
         } catch (Exception e) {
             setStatus(
                 Component.translatable(
                     "gui.effectification.mappings.status.parse_error",
-                    String.valueOf(e.getMessage())
+                    shorten(e.getMessage())
                 ).withStyle(ChatFormatting.RED)
             );
             return;
         }
+        status = Component.empty();
         ClientScreens.open(
-            new MappingEditorScreen(this, fileName, entries, mode)
+            new MappingEditorScreen(this, fileName, data.entries(), data.root(), mode)
         );
     }
 
-    /** Called by the editor after a successful save. */
-    void onSaved(String fileName, EditorMode mode) {
-        setStatus(
-            Component.translatable(
-                mode.isOverride()
-                    ? "gui.effectification.mappings.status.overridden"
-                    : "gui.effectification.mappings.status.saved",
-                fileName
-            ).withStyle(ChatFormatting.GREEN)
-        );
+    /** Sends a save; the editor stays open until the server answers (or the wait times out). */
+    void beginSave(String fileId, String json, EditorMode mode) {
+        pendingOp = new PendingOp(fileId, false, mode, Util.getMillis());
+        callbacks.saveFile(fileId, json);
+    }
+
+    private void beginDelete(String fileId) {
+        pendingOp = new PendingOp(fileId, true, EditorMode.EDIT, Util.getMillis());
+        setStatus(Component.translatable("gui.effectification.mappings.status.deleting"));
+        refreshButtons();
+        callbacks.deleteFile(fileId);
+    }
+
+    boolean isSaving(String fileId) {
+        return pendingOp != null && !pendingOp.delete() && pendingOp.fileId().equals(fileId);
+    }
+
+    private void onFileResult(String fileId, boolean delete, boolean ok, String messageKey, String detail) {
+        PendingOp op = pendingOp;
+        if (op == null || op.delete() != delete || !op.fileId().equals(fileId)) return;
+        pendingOp = null;
+        Component message;
+        if (ok) {
+            String name = MappingFileNames.fileNameOf(fileId);
+            message = (delete
+                ? Component.translatable("gui.effectification.mappings.status.deleted")
+                : Component.translatable(
+                    op.mode().isOverride()
+                        ? "gui.effectification.mappings.status.overridden"
+                        : "gui.effectification.mappings.status.saved",
+                    name
+                )
+            ).withStyle(ChatFormatting.GREEN);
+        } else {
+            message = resultMessage(messageKey, detail).withStyle(ChatFormatting.RED);
+        }
+        finishOp(op, ok, message);
+    }
+
+    /** Ends a save or delete: a saved editor closes, a failed one stays open with the message. */
+    private void finishOp(PendingOp op, boolean ok, Component message) {
+        Screen screen = current();
+        if (!op.delete() && screen instanceof MappingEditorScreen editor && editor.isFor(op.fileId())) {
+            if (ok) {
+                setStatus(message);
+                show(this);
+            } else {
+                editor.showError(message);
+            }
+        } else {
+            setStatus(message);
+        }
+        if (fileList != null) refreshButtons();
         callbacks.requestFiles();
+    }
+
+    /** Gives up on a request the server never answered (an older server sends no answer). */
+    static void checkTimeouts() {
+        MappingsScreen root = active;
+        if (root == null) return;
+        long now = Util.getMillis();
+        Component noResponse = Component.translatable(
+            "gui.effectification.mappings.status.no_response"
+        ).withStyle(ChatFormatting.RED);
+        if (root.pendingOp != null && now - root.pendingOp.since() > RESPONSE_TIMEOUT_MS) {
+            PendingOp op = root.pendingOp;
+            root.pendingOp = null;
+            root.finishOp(op, false, noResponse);
+        }
+        if (root.pendingFile != null && now - root.pendingFileSince > RESPONSE_TIMEOUT_MS) {
+            root.pendingFile = null;
+            root.setStatus(noResponse);
+            if (root.fileList != null) root.refreshButtons();
+        }
+    }
+
+    /** A server message: only our own result keys are used, the detail is shortened. */
+    private static net.minecraft.network.chat.MutableComponent resultMessage(String key, String detail) {
+        String k = key != null && key.startsWith("effectification.gui.result.")
+            ? key
+            : "effectification.gui.result.io_error";
+        net.minecraft.network.chat.MutableComponent text = Component.translatable(k);
+        String extra = shorten(detail);
+        return extra.isEmpty() ? text : text.append(": " + extra);
+    }
+
+    /** One line of at most MAX_DETAIL characters. */
+    static String shorten(String text) {
+        if (text == null) return "";
+        String t = text.replaceAll("\\s+", " ").trim();
+        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 3) + "...";
+    }
+
+    /** The text cut to maxWidth pixels with "...", keeping its style. */
+    private Component fitWidth(Component text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
+        return Component.literal(cut + "...").withStyle(text.getStyle());
     }
 
     void setStatus(Component text) {
@@ -422,31 +586,59 @@ public class MappingsScreen extends CompatScreen {
     @Override
     protected void renderOverlay(GuiGfx context, int mouseX, int mouseY, float delta) {
 
-        if (files.isEmpty()) {
+        if (!loaded || files.isEmpty()) {
             context.centeredText(
                 font,
-                Component.translatable("gui.effectification.mappings.no_files"),
+                Component.translatable(
+                    loaded ? "gui.effectification.mappings.no_files" : "gui.effectification.mappings.loading"
+                ),
                 width / 2,
                 layout.getHeaderHeight() + 24,
                 0xFFA0A0A0
             );
         }
 
-        if (statusTimer > 0 && status != Component.empty()) {
+        if (statusTimer > 0 && !status.getString().isEmpty()) {
+            // Between the title and the list, so it never covers the title.
             context.centeredText(
                 font,
-                status,
+                fitWidth(status, width - 20),
                 width / 2,
-                layout.getHeaderHeight() - 14,
+                layout.getHeaderHeight() - 10,
                 0xFFFFFFFF
             );
         }
     }
 
     @Override
+    protected boolean onKeyPressed(int keyCode, int scanCode, int modifiers) {
+        // Enter in the name field creates the file.
+        if ((keyCode == 257 || keyCode == 335) && newFileField.isFocused()) {
+            if (createButton.active) createFile();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
     public void tick() {
         super.tick();
         if (statusTimer > 0) statusTimer--;
+        checkTimeouts();
+        if (deferredFile != null) {
+            String file = deferredFile;
+            String json = deferredJson;
+            deferredFile = null;
+            deferredJson = null;
+            pendingFile = file;
+            onFileContent(file, json);
+        }
+    }
+
+    @Override
+    public void onClose() {
+        if (active == this) active = null;
+        super.onClose();
     }
 
     @Override
@@ -609,7 +801,7 @@ public class MappingsScreen extends Screen {
     }
 
     /^* Replaced by each loader's client setup; no-op until then. ^/
-    public static Callbacks callbacks = new Callbacks() {
+    private static Callbacks callbacks = new Callbacks() {
         @Override
         public void requestFiles() {}
 
@@ -634,6 +826,34 @@ public class MappingsScreen extends Screen {
      ^/
     private static List<String> effectCache = List.of();
 
+    /^* Milliseconds a save, delete or file request waits for the server's answer. ^/
+    private static final long RESPONSE_TIMEOUT_MS = 10_000L;
+    /^* Longest server-provided detail shown in a message. ^/
+    private static final int MAX_DETAIL = 120;
+
+    /^* The root screen of the GUI while it (or one of its sub-screens) is open. ^/
+    private static MappingsScreen active;
+
+    public static void setCallbacks(Callbacks value) {
+        callbacks = value;
+    }
+
+    static Callbacks callbacks() {
+        return callbacks;
+    }
+
+    /^* Forgets everything learned from the server: called when the client leaves it. ^/
+    public static void clearClientState() {
+        effectCache = List.of();
+        if (active != null) {
+            active.pendingOp = null;
+            active.pendingFile = null;
+            active.deferredFile = null;
+            active.deferredJson = null;
+        }
+        active = null;
+    }
+
 
     static List<String> effects() {
         return effectCache;
@@ -646,27 +866,48 @@ public class MappingsScreen extends Screen {
     // ── Static delivery (called from the loader payload handlers) ─────────
 
     public static void deliverOpen() {
+        // A repeated open request must not throw away an editor with unsaved changes.
+        Screen screen = current();
+        if (screen instanceof MappingsScreen root) {
+            root.requestFilesList();
+            return;
+        }
+        if (screen instanceof MappingEditorScreen || screen instanceof MappingEntryScreen
+            || screen instanceof EffectSearchScreen
+            || (active != null && screen instanceof ConfirmScreen)) {
+            return;
+        }
         Minecraft.getInstance().setScreen(new MappingsScreen());
     }
 
     public static void deliverFilesList(List<MappingFileEntry> files) {
-        if (current() instanceof MappingsScreen screen) {
-            screen.onFilesList(files);
-        }
+        if (active != null) active.onFilesList(files);
     }
 
     public static void deliverFileContent(String fileName, String json) {
-        if (current() instanceof MappingsScreen screen) {
-            screen.onFileContent(fileName, json);
-        }
+        if (active != null) active.onFileContent(fileName, json);
     }
 
     public static void deliverEffects(List<String> effects) {
         effectCache = List.copyOf(effects);
+        if (current() instanceof EffectSearchScreen search) search.setEffects(effectCache);
+    }
+
+    /^*
+     * The server's answer to a save or delete; called on the client thread. Ignored when no
+     * save/delete of that file is waiting. {@code messageKey} is an
+     * {@code effectification.gui.result.*} translation key, {@code detail} an optional addition.
+     ^/
+    public static void deliverFileResult(String fileId, boolean delete, boolean ok, String messageKey, String detail) {
+        if (active != null) active.onFileResult(fileId, delete, ok, messageKey, detail);
     }
 
     private static Screen current() {
         return Minecraft.getInstance().screen;
+    }
+
+    private static void show(Screen screen) {
+        Minecraft.getInstance().setScreen(screen);
     }
 
     // ── Instance state ────────────────────────────────────────────────────
@@ -685,8 +926,21 @@ public class MappingsScreen extends Screen {
     private Component status = Component.empty();
     private int statusTimer;
 
+    /^* False until the server's first file list arrives. ^/
+    private boolean loaded;
+    /^* File whose content was requested and has not arrived yet, or null. ^/
+    private String pendingFile;
+    private long pendingFileSince;
+    /^* A save or delete waiting for the server's answer, or null. ^/
+    private PendingOp pendingOp;
+    /^* File content that arrived while another screen was shown; opened on return. ^/
+    private String deferredFile, deferredJson;
+
+    private record PendingOp(String fileId, boolean delete, EditorMode mode, long since) {}
+
     public MappingsScreen() {
         super(Component.translatable("gui.effectification.mappings.title"));
+        active = this;
     }
 
     // ── Init ──────────────────────────────────────────────────────────────
@@ -729,7 +983,7 @@ public class MappingsScreen extends Screen {
 
         refreshButton = Button.builder(
             Component.translatable("gui.effectification.mappings.refresh"),
-            b -> callbacks.requestFiles()
+            b -> requestFilesList()
         ).bounds(0, 0, 64, 20).build();
 
         doneButton = Button.builder(
@@ -780,9 +1034,10 @@ public class MappingsScreen extends Screen {
     /^* Keeps button enablement in sync with the current selection. ^/
     private void refreshButtons() {
         MappingFileEntry selected = selectedFile();
-        editButton.active = selected != null;
-        deleteButton.active = selected != null && selected.editable();
-        createButton.active = !newFileField.getValue().isBlank();
+        boolean idle = pendingFile == null && pendingOp == null;
+        editButton.active = selected != null && idle;
+        deleteButton.active = selected != null && selected.editable() && idle;
+        createButton.active = loaded && idle && !newFileField.getValue().isBlank();
 
         boolean override = selected != null && !selected.editable();
         editButton.setMessage(
@@ -822,7 +1077,12 @@ public class MappingsScreen extends Screen {
 
     // ── Actions ───────────────────────────────────────────────────────────
 
+    private void requestFilesList() {
+        callbacks.requestFiles();
+    }
+
     private void createFile() {
+        if (!loaded || pendingFile != null || pendingOp != null) return;
         String fileName = MappingFileNames.normalizeTypedName(
             newFileField.getValue()
         );
@@ -850,13 +1110,16 @@ public class MappingsScreen extends Screen {
         List<EditableMapping> entries = new ArrayList<>();
         entries.add(new EditableMapping());
         minecraft.setScreen(
-            new MappingEditorScreen(this, id, entries, EditorMode.EDIT)
+            new MappingEditorScreen(this, id, entries, null, EditorMode.EDIT)
         );
     }
 
     private void openSelected() {
         MappingFileEntry file = selectedFile();
-        if (file == null) return;
+        if (file == null || pendingFile != null || pendingOp != null) return;
+        pendingFile = file.fileName();
+        pendingFileSince = Util.getMillis();
+        refreshButtons();
         setStatus(Component.translatable("gui.effectification.mappings.loading"));
         callbacks.requestFileContent(file.fileName());
         requestEffectsIfMissing();
@@ -864,18 +1127,12 @@ public class MappingsScreen extends Screen {
 
     private void confirmDelete() {
         MappingFileEntry file = selectedFile();
-        if (file == null || !file.editable()) return;
+        if (file == null || !file.editable() || pendingOp != null) return;
         minecraft.setScreen(
             new ConfirmScreen(
                 confirmed -> {
                     if (confirmed) {
-                        callbacks.deleteFile(file.fileName());
-                        setStatus(
-                            Component.translatable(
-                                "gui.effectification.mappings.status.deleted"
-                            )
-                        );
-                        callbacks.requestFiles();
+                        beginDelete(file.fileName());
                     }
                     minecraft.setScreen(this);
                 },
@@ -891,6 +1148,7 @@ public class MappingsScreen extends Screen {
 
     private void onFilesList(List<MappingFileEntry> newFiles) {
         this.files = List.copyOf(newFiles);
+        this.loaded = true;
         String previous = selectedFile() == null
             ? null
             : selectedFile().fileName();
@@ -899,6 +1157,16 @@ public class MappingsScreen extends Screen {
     }
 
     private void onFileContent(String fileName, String json) {
+        // Answers for a file nobody waits for any more (another file, a timeout) are dropped.
+        if (pendingFile == null || !pendingFile.equals(fileName)) return;
+        pendingFile = null;
+        refreshButtons();
+        if (current() != this) {
+            // A confirmation or another screen is shown: open the file once the user is back.
+            deferredFile = fileName;
+            deferredJson = json;
+            return;
+        }
         MappingFileEntry file = null;
         for (MappingFileEntry candidate : files) {
             if (candidate.fileName().equals(fileName)) {
@@ -910,34 +1178,122 @@ public class MappingsScreen extends Screen {
             ? EditorMode.EDIT
             : EditorMode.OVERRIDE;
 
-        List<EditableMapping> entries;
+        EditableMapping.FileData data;
         try {
-            entries = EditableMapping.parseFile(json);
+            data = EditableMapping.parseFile(json);
         } catch (Exception e) {
             setStatus(
                 Component.translatable(
                     "gui.effectification.mappings.status.parse_error",
-                    String.valueOf(e.getMessage())
+                    shorten(e.getMessage())
                 ).withStyle(ChatFormatting.RED)
             );
             return;
         }
+        status = Component.empty();
         minecraft.setScreen(
-            new MappingEditorScreen(this, fileName, entries, mode)
+            new MappingEditorScreen(this, fileName, data.entries(), data.root(), mode)
         );
     }
 
-    /^* Called by the editor after a successful save. ^/
-    void onSaved(String fileName, EditorMode mode) {
-        setStatus(
-            Component.translatable(
-                mode.isOverride()
-                    ? "gui.effectification.mappings.status.overridden"
-                    : "gui.effectification.mappings.status.saved",
-                fileName
-            ).withStyle(ChatFormatting.GREEN)
-        );
+    /^* Sends a save; the editor stays open until the server answers (or the wait times out). ^/
+    void beginSave(String fileId, String json, EditorMode mode) {
+        pendingOp = new PendingOp(fileId, false, mode, Util.getMillis());
+        callbacks.saveFile(fileId, json);
+    }
+
+    private void beginDelete(String fileId) {
+        pendingOp = new PendingOp(fileId, true, EditorMode.EDIT, Util.getMillis());
+        setStatus(Component.translatable("gui.effectification.mappings.status.deleting"));
+        refreshButtons();
+        callbacks.deleteFile(fileId);
+    }
+
+    boolean isSaving(String fileId) {
+        return pendingOp != null && !pendingOp.delete() && pendingOp.fileId().equals(fileId);
+    }
+
+    private void onFileResult(String fileId, boolean delete, boolean ok, String messageKey, String detail) {
+        PendingOp op = pendingOp;
+        if (op == null || op.delete() != delete || !op.fileId().equals(fileId)) return;
+        pendingOp = null;
+        Component message;
+        if (ok) {
+            String name = MappingFileNames.fileNameOf(fileId);
+            message = (delete
+                ? Component.translatable("gui.effectification.mappings.status.deleted")
+                : Component.translatable(
+                    op.mode().isOverride()
+                        ? "gui.effectification.mappings.status.overridden"
+                        : "gui.effectification.mappings.status.saved",
+                    name
+                )
+            ).withStyle(ChatFormatting.GREEN);
+        } else {
+            message = resultMessage(messageKey, detail).withStyle(ChatFormatting.RED);
+        }
+        finishOp(op, ok, message);
+    }
+
+    /^* Ends a save or delete: a saved editor closes, a failed one stays open with the message. ^/
+    private void finishOp(PendingOp op, boolean ok, Component message) {
+        Screen screen = current();
+        if (!op.delete() && screen instanceof MappingEditorScreen editor && editor.isFor(op.fileId())) {
+            if (ok) {
+                setStatus(message);
+                show(this);
+            } else {
+                editor.showError(message);
+            }
+        } else {
+            setStatus(message);
+        }
+        if (fileList != null) refreshButtons();
         callbacks.requestFiles();
+    }
+
+    /^* Gives up on a request the server never answered (an older server sends no answer). ^/
+    static void checkTimeouts() {
+        MappingsScreen root = active;
+        if (root == null) return;
+        long now = Util.getMillis();
+        Component noResponse = Component.translatable(
+            "gui.effectification.mappings.status.no_response"
+        ).withStyle(ChatFormatting.RED);
+        if (root.pendingOp != null && now - root.pendingOp.since() > RESPONSE_TIMEOUT_MS) {
+            PendingOp op = root.pendingOp;
+            root.pendingOp = null;
+            root.finishOp(op, false, noResponse);
+        }
+        if (root.pendingFile != null && now - root.pendingFileSince > RESPONSE_TIMEOUT_MS) {
+            root.pendingFile = null;
+            root.setStatus(noResponse);
+            if (root.fileList != null) root.refreshButtons();
+        }
+    }
+
+    /^* A server message: only our own result keys are used, the detail is shortened. ^/
+    private static net.minecraft.network.chat.MutableComponent resultMessage(String key, String detail) {
+        String k = key != null && key.startsWith("effectification.gui.result.")
+            ? key
+            : "effectification.gui.result.io_error";
+        net.minecraft.network.chat.MutableComponent text = Component.translatable(k);
+        String extra = shorten(detail);
+        return extra.isEmpty() ? text : text.append(": " + extra);
+    }
+
+    /^* One line of at most MAX_DETAIL characters. ^/
+    static String shorten(String text) {
+        if (text == null) return "";
+        String t = text.replaceAll("\\s+", " ").trim();
+        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 3) + "...";
+    }
+
+    /^* The text cut to maxWidth pixels with "...", keeping its style. ^/
+    private Component fitWidth(Component text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
+        return Component.literal(cut + "...").withStyle(text.getStyle());
     }
 
     void setStatus(Component text) {
@@ -959,31 +1315,59 @@ public class MappingsScreen extends Screen {
             0xFFFFFF
         );
 
-        if (files.isEmpty()) {
+        if (!loaded || files.isEmpty()) {
             context.drawCenteredString(
                 font,
-                Component.translatable("gui.effectification.mappings.no_files"),
+                Component.translatable(
+                    loaded ? "gui.effectification.mappings.no_files" : "gui.effectification.mappings.loading"
+                ),
                 width / 2,
                 HEADER_HEIGHT + 24,
                 0xFFA0A0A0
             );
         }
 
-        if (statusTimer > 0 && status != Component.empty()) {
+        if (statusTimer > 0 && !status.getString().isEmpty()) {
+            // Between the title and the list, so it never covers the title.
             context.drawCenteredString(
                 font,
-                status,
+                fitWidth(status, width - 20),
                 width / 2,
-                HEADER_HEIGHT - 14,
+                HEADER_HEIGHT - 10,
                 0xFFFFFFFF
             );
         }
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // Enter in the name field creates the file.
+        if ((keyCode == 257 || keyCode == 335) && newFileField.isFocused()) {
+            if (createButton.active) createFile();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
     public void tick() {
         super.tick();
         if (statusTimer > 0) statusTimer--;
+        checkTimeouts();
+        if (deferredFile != null) {
+            String file = deferredFile;
+            String json = deferredJson;
+            deferredFile = null;
+            deferredJson = null;
+            pendingFile = file;
+            onFileContent(file, json);
+        }
+    }
+
+    @Override
+    public void onClose() {
+        if (active == this) active = null;
+        super.onClose();
     }
 
     @Override

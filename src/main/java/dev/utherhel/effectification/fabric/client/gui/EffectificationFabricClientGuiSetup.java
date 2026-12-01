@@ -17,7 +17,7 @@ public final class EffectificationFabricClientGuiSetup
     @Override
     public void onInitializeClient() {
         // Set the callbacks for the common MappingsScreen
-        MappingsScreen.callbacks = new MappingsScreen.Callbacks() {
+        MappingsScreen.setCallbacks(new MappingsScreen.Callbacks() {
             @Override
             public void requestFiles() {
                 ClientPlayNetworking.send(new RequestMappingFilesPayload());
@@ -48,7 +48,7 @@ public final class EffectificationFabricClientGuiSetup
             public void requestEffectsList() {
                 ClientPlayNetworking.send(new RequestEffectsListPayload());
             }
-        };
+        });
 
         // When server tells us to open the GUI
         ClientPlayNetworking.registerGlobalReceiver(
@@ -96,7 +96,10 @@ public final class EffectificationFabricClientGuiSetup
             (payload, context) -> context.client().execute(() -> MappingSync.apply(payload))
         );
         ClientPlayConnectionEvents.DISCONNECT.register(
-            (handler, client) -> client.execute(MappingSync::clear)
+            (handler, client) -> client.execute(() -> {
+                MappingSync.clear();
+                MappingsScreen.clearClientState();
+            })
         );
     }
 }
@@ -129,7 +132,7 @@ public final class EffectificationFabricClientGuiSetup implements ClientModIniti
 
     @Override
     public void onInitializeClient() {
-        MappingsScreen.callbacks = new MappingsScreen.Callbacks() {
+        MappingsScreen.setCallbacks(new MappingsScreen.Callbacks() {
             @Override
             public void requestFiles() {
                 sendToServer(new RequestMappingFilesPayload());
@@ -154,7 +157,7 @@ public final class EffectificationFabricClientGuiSetup implements ClientModIniti
             public void requestEffectsList() {
                 sendToServer(new RequestEffectsListPayload());
             }
-        };
+        });
 
         ClientPlayNetworking.registerGlobalReceiver(OpenGuiPayload.ID, (client, handler, buf, responseSender) -> {
             client.execute(MappingsScreen::deliverOpen);
@@ -180,7 +183,10 @@ public final class EffectificationFabricClientGuiSetup implements ClientModIniti
             SyncMappingsPayload payload = SyncMappingsPayload.decode(buf);
             client.execute(() -> MappingSync.apply(payload));
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(MappingSync::clear));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+                MappingSync.clear();
+                MappingsScreen.clearClientState();
+            }));
     }
 
     private static void sendToServer(Object payload) {
