@@ -62,9 +62,9 @@ public record SyncMappingsPayload(String token, String jsonContent) implements C
         int size = JsonText.compress(this.jsonContent).length;
         boolean fits = size <= JsonText.MAX_COMPRESSED_TO_CLIENT;
         if (!fits) {
-            dev.utherhel.effectification.EffectificationLogger.error("The mappings are too large to send to the players ("
-                + size + " bytes compressed, at most " + JsonText.MAX_COMPRESSED_TO_CLIENT
-                + "): clients keep their own mappings until the server's fit");
+            dev.utherhel.effectification.EffectificationLogger.error("Mappings are too large to send to players ("
+                + (size + 1023) / 1024 + " KB compressed, limit " + JsonText.MAX_COMPRESSED_TO_CLIENT / 1024
+                + " KB): players see unconverted effect names and icons. Use patterns with * instead of many IDs");
         }
         checkedFits = fits;
         checkedToken = key;

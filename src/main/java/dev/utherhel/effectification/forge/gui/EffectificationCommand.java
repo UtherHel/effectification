@@ -37,7 +37,7 @@ public final class EffectificationCommand {
                         ServerPlayer player = ctx.getSource().getPlayer();
                         if (player == null) {
                             ctx.getSource().sendFailure(Component.translatable("command.effectification.gui.player_only"));
-                            return 1;
+                            return 0;
                         }
                         EffectificationPayloadHandler.CHANNEL.send(
                             PacketDistributor.PLAYER.with(() -> player),

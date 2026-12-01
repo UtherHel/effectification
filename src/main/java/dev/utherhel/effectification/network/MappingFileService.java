@@ -12,10 +12,16 @@ import dev.utherhel.effectification.data.MappingLoader;
 import dev.utherhel.effectification.gui.DatapackMeta;
 import dev.utherhel.effectification.gui.MappingFileNames;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -23,9 +29,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -60,14 +68,19 @@ public final class MappingFileService {
 
     public static MappingFileResultPayload save(MinecraftServer server, ServerPlayer player, String rawName, String json) {
         String shown = PayloadLimits.sanitize(rawName);
+        String who = playerName(player);
         try {
             if (!AdminGate.isAllowed(player)) {
                 return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.NO_PERMISSION, "");
             }
+            if (server == null) {
+                EffectificationLogger.warn("Editor: refused to save \"" + shown + "\" for " + who + ": " + NO_SERVER);
+                return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.IO_ERROR, NO_SERVER);
+            }
             String id = validId(rawName);
-            if (server == null || id == null) {
-                EffectificationLogger.warn("Rejected mapping file id: " + shown);
-                return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.INVALID_NAME, "");
+            if (id == null) {
+                logRefusedName("save", player, rawName);
+                return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.INVALID_NAME, NAME_RULE);
             }
 
             // Parse with a depth limit, then check the content the way the loader reads it
@@ -82,74 +95,170 @@ public final class MappingFileService {
                 root = parsed.getAsJsonObject();
                 MappingFiles.parse(root, id, problems::add);
             } catch (Exception | StackOverflowError e) {
-                EffectificationLogger.warn("Refused to save mapping file " + id + ": " + e.getMessage());
-                return MappingFileResultPayload.failure(id, false, MappingFileResultPayload.INVALID_JSON,
-                    String.valueOf(e.getMessage()));
+                String why = e instanceof StackOverflowError
+                    ? "JSON nested deeper than " + MAX_JSON_DEPTH
+                    : describe(server, e);
+                EffectificationLogger.warn("Editor: refused to save " + id + " for " + who + ": " + why);
+                return MappingFileResultPayload.failure(id, false, MappingFileResultPayload.INVALID_JSON, why);
             }
 
             String text = new GsonBuilder().setPrettyPrinting().create().toJson(root);
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             Path file = worldFilePath(server, id);
-            String tooLarge = checkLimits(server, id, file, bytes.length);
-            if (tooLarge != null) {
-                EffectificationLogger.warn("Refused to save mapping file " + id + ": " + tooLarge);
-                return MappingFileResultPayload.failure(id, false, MappingFileResultPayload.TOO_LARGE, tooLarge);
+            Refusal refusal = checkLimits(server, id, file, bytes.length);
+            if (refusal != null) {
+                EffectificationLogger.warn("Editor: refused to save " + id + " for " + who + ": " + refusal.reason());
+                return MappingFileResultPayload.failure(id, false, refusal.key(), refusal.reason());
             }
 
             boolean newFile = !Files.exists(worldDatapackRoot(server).resolve("pack.mcmeta")) || !Files.isRegularFile(file);
-            ensureWorldDatapackMeta(server);
+            try {
+                ensureWorldDatapackMeta(server);
+            } catch (DatapackMeta.InvalidMetaException e) {
+                // DatapackMeta has logged it; the file would have no effect, so it is not written
+                return MappingFileResultPayload.failure(id, false, MappingFileResultPayload.IO_ERROR, e.getMessage());
+            }
             writeAtomically(file, bytes);
-            EffectificationLogger.info("Saved mapping file: " + id);
+            EffectificationLogger.summary(who + " saved mapping file " + id);
             apply(server, newFile);
-            return new MappingFileResultPayload(id, false, true, MappingFileResultPayload.SAVED,
-                problems.isEmpty() ? "" : problems.get(0));
-        } catch (IOException e) {
-            EffectificationLogger.error("Failed to save mapping file " + shown + ": " + e.getMessage());
-            return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.IO_ERROR, String.valueOf(e.getMessage()));
+            if (problems.isEmpty()) {
+                return MappingFileResultPayload.success(id, false);
+            }
+            return new MappingFileResultPayload(id, false, true, MappingFileResultPayload.SAVED_WITH_WARNINGS,
+                PayloadLimits.clip(problems.get(0), MAX_DETAIL));
         } catch (Exception | StackOverflowError e) {
-            EffectificationLogger.error("Failed to save mapping file " + shown + ": " + e);
-            return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.IO_ERROR, String.valueOf(e.getMessage()));
+            String why = describe(server, e);
+            EffectificationLogger.error("Editor: could not save " + shown + " for " + who + ": " + why);
+            return MappingFileResultPayload.failure(shown, false, MappingFileResultPayload.IO_ERROR, why);
         }
     }
 
     public static MappingFileResultPayload delete(MinecraftServer server, ServerPlayer player, String rawName) {
         String shown = PayloadLimits.sanitize(rawName);
+        String who = playerName(player);
         try {
             if (!AdminGate.isAllowed(player)) {
                 return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.NO_PERMISSION, "");
             }
+            if (server == null) {
+                EffectificationLogger.warn("Editor: refused to delete \"" + shown + "\" for " + who + ": " + NO_SERVER);
+                return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.DELETE_ERROR, NO_SERVER);
+            }
             String id = validId(rawName);
-            if (server == null || id == null) {
-                EffectificationLogger.warn("Rejected mapping file id: " + shown);
-                return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.INVALID_NAME, "");
+            if (id == null) {
+                logRefusedName("delete", player, rawName);
+                return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.INVALID_NAME, NAME_RULE);
             }
             if (Files.deleteIfExists(worldFilePath(server, id))) {
-                EffectificationLogger.info("Deleted mapping file: " + id);
+                EffectificationLogger.summary(who + " deleted mapping file " + id);
                 // the file is gone from the pack's listing, so the loaded resources are enough
                 reloadMappings(server);
             }
             return MappingFileResultPayload.success(id, true);
         } catch (Exception | StackOverflowError e) {
-            EffectificationLogger.error("Failed to delete mapping file " + shown + ": " + e);
-            return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.IO_ERROR, String.valueOf(e.getMessage()));
+            String why = describe(server, e);
+            EffectificationLogger.error("Editor: could not delete " + shown + " for " + who + ": " + why);
+            return MappingFileResultPayload.failure(shown, true, MappingFileResultPayload.DELETE_ERROR, why);
         }
     }
 
-    /** The content of a world datapack file, or {@code null} when the world has none with that id. */
-    public static String readWorldFile(MinecraftServer server, String id) {
-        if (server == null || id == null) return null;
+    /**
+     * What the editor shows for a mapping file: the world datapack's copy (it shadows a built-in file with the same
+     * id), else the built-in resource, else an empty file. A file that cannot be read is logged and shown empty.
+     */
+    public static String readForEditor(MinecraftServer server, String id) {
+        if (server == null) return EMPTY_FILE;
         Path file = worldFilePath(server, id);
-        if (!Files.isRegularFile(file)) return null;
-        try {
-            return Files.readString(file, StandardCharsets.UTF_8);
+        if (Files.isRegularFile(file)) {
+            try {
+                return Files.readString(file, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                logReadFailure(server, id, e);
+                return EMPTY_FILE;
+            }
+        }
+        ResourceManager resources = server.getResourceManager();
+        if (resources == null) return EMPTY_FILE;
+        //? if >=1.21 {
+        ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
+        //?} else {
+        /*ResourceLocation location = new ResourceLocation(
+        *///?}
+            MappingFileNames.namespaceOf(id),
+            MappingFileNames.MAPPINGS_DIR + "/" + MappingFileNames.fileNameOf(id));
+        Resource resource = resources.getResource(location).orElse(null);
+        if (resource == null) return EMPTY_FILE;
+        try (Reader reader = new InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
+            StringBuilder content = new StringBuilder();
+            char[] buffer = new char[4096];
+            for (int n; (n = reader.read(buffer)) > 0; ) {
+                content.append(buffer, 0, n);
+            }
+            return content.toString();
         } catch (IOException e) {
-            EffectificationLogger.warn("Failed to read " + id + ": " + e.getMessage());
-            return null;
+            logReadFailure(server, id, e);
+            return EMPTY_FILE;
         }
     }
 
     public static String emptyFile() {
         return EMPTY_FILE;
+    }
+
+    // ── Log lines and details ────────────────────────────────────────────
+
+    private static final String NO_SERVER = "the server is not running";
+    private static final String NAME_RULE = "not a valid file name (namespace/name.json, a-z 0-9 _ - .)";
+    /** The longest detail sent to the editor. */
+    private static final int MAX_DETAIL = 200;
+
+    /** Logs a request whose file name is not valid; {@code action} is "save", "delete" or "open". */
+    public static void logRefusedName(String action, ServerPlayer player, String rawName) {
+        EffectificationLogger.warn("Editor: refused to " + action + " \"" + PayloadLimits.sanitize(rawName) + "\" for "
+            + playerName(player) + ": " + NAME_RULE);
+    }
+
+    private static void logReadFailure(MinecraftServer server, String id, Exception e) {
+        EffectificationLogger.warn("Could not read mapping file " + id + ": " + describe(server, e)
+            + "; the editor shows it empty");
+    }
+
+    private static String playerName(ServerPlayer player) {
+        return player == null ? "an unknown player" : PayloadLimits.sanitize(player.getName().getString());
+    }
+
+    /**
+     * A short description of an error for the log and the editor: the message of the innermost cause without Java
+     * class names, paths inside the world shown as {@code <world>/...}, at most {@link #MAX_DETAIL} characters.
+     */
+    public static String describe(MinecraftServer server, Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage();
+        if (message == null || message.isBlank()) message = error.getMessage();
+        if (message == null || message.isBlank()) {
+            message = cause instanceof StackOverflowError ? "nested too deeply" : "unexpected error";
+        }
+        // Gson's "See https://github.com/google/gson/..." hint, then "com.example.SomeException: " prefixes
+        int hint = message.indexOf("\nSee ");
+        if (hint >= 0) message = message.substring(0, hint);
+        message = message.replaceAll("(?:[a-zA-Z_$][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error): ", "").trim();
+        if (cause instanceof NoSuchFileException) message = "not found: " + message;
+        else if (cause instanceof AccessDeniedException) message = "access denied: " + message;
+        else if (cause instanceof FileAlreadyExistsException) message = "already exists: " + message;
+        else if (cause instanceof DirectoryNotEmptyException) message = "folder not empty: " + message;
+        if (server != null) {
+            try {
+                String world = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().toString();
+                message = message.replace(world, "<world>");
+            } catch (RuntimeException ignored) {
+                // no world path: keep the message as it is
+            }
+        }
+        message = message.replace('\\', '/').replace('\n', ' ');
+        return message.length() > MAX_DETAIL ? message.substring(0, MAX_DETAIL - 3) + "..." : message;
     }
 
     /** A valid id from a packet's name, or {@code null}; the namespace may be at most {@link #MAX_NAMESPACE_LENGTH}. */
@@ -190,11 +299,11 @@ public final class MappingFileService {
             }
             EffectificationLogger.info("Reloading data packs so the new mapping file takes effect");
             server.reloadResources(selected).exceptionally(error -> {
-                EffectificationLogger.error("Reloading the data packs failed: " + error);
+                EffectificationLogger.error("Reloading the data packs failed: " + describe(server, error) + ". Run /reload");
                 return null;
             });
         } catch (RuntimeException e) {
-            EffectificationLogger.error("Could not reload the data packs (run /reload): " + e);
+            EffectificationLogger.error("Reloading the data packs failed: " + describe(server, e) + ". Run /reload");
             reloadMappings(server);
         }
     }
@@ -202,7 +311,7 @@ public final class MappingFileService {
     private static void reloadMappings(MinecraftServer server) {
         ResourceManager resources = server.getResourceManager();
         if (resources == null) {
-            EffectificationLogger.warn("No server resources to reload the mappings from; run /reload");
+            EffectificationLogger.warn("The change is saved but not applied yet: the data packs are not loaded. Run /reload");
             return;
         }
         MappingLoader.load(resources);
@@ -243,14 +352,25 @@ public final class MappingFileService {
         }
     }
 
+    /** Why a file may not be written: the editor's message key and a short reason. */
+    private record Refusal(String key, String reason) {
+    }
+
+    /** Sizes for people: kilobytes, rounded up. */
+    private static long kb(long bytes) {
+        return (bytes + 1023) / 1024;
+    }
+
     /** {@code null} when the file may be written, otherwise why not. */
-    private static String checkLimits(MinecraftServer server, String id, Path file, int newSize) throws IOException {
+    private static Refusal checkLimits(MinecraftServer server, String id, Path file, int newSize) throws IOException {
         if (newSize > MAX_FILE_BYTES) {
-            return "file of " + newSize + " bytes, at most " + MAX_FILE_BYTES;
+            return new Refusal(MappingFileResultPayload.TOO_LARGE,
+                "the file is " + kb(newSize) + " KB, at most " + kb(MAX_FILE_BYTES) + " KB");
         }
         List<String> ids = listWorldFileIds(server);
         if (!ids.contains(id) && ids.size() >= MAX_FILES) {
-            return "the world datapack already holds " + ids.size() + " mapping files, at most " + MAX_FILES;
+            return new Refusal(MappingFileResultPayload.TOO_MANY_FILES,
+                "the world's data pack already holds " + ids.size() + " mapping files, at most " + MAX_FILES);
         }
         long total = newSize;
         for (String other : ids) {
@@ -259,7 +379,8 @@ public final class MappingFileService {
             if (Files.isRegularFile(path)) total += Files.size(path);
         }
         if (total > MAX_TOTAL_BYTES) {
-            return "mapping files of " + total + " bytes in all, at most " + MAX_TOTAL_BYTES;
+            return new Refusal(MappingFileResultPayload.TOTAL_TOO_LARGE,
+                "all mapping files together would be " + kb(total) + " KB, at most " + kb(MAX_TOTAL_BYTES) + " KB");
         }
         return null;
     }
@@ -306,7 +427,7 @@ public final class MappingFileService {
                 }
             }
         } catch (IOException e) {
-            EffectificationLogger.warn("Failed to list world datapack mappings: " + e.getMessage());
+            EffectificationLogger.warn("Could not list the mapping files of the world's data pack: " + describe(server, e));
         }
         return ids;
     }
@@ -314,6 +435,8 @@ public final class MappingFileService {
     /**
      * Writes {@code pack.mcmeta} for the world datapack if it is missing: without it the folder is not a datapack and
      * nothing the editor saves would be loaded.
+     *
+     * @throws DatapackMeta.InvalidMetaException when the file is there but broken, so a saved file would have no effect
      */
     private static void ensureWorldDatapackMeta(MinecraftServer server) throws IOException {
         DatapackMeta.ensureWorldPack(worldDatapackRoot(server).resolve("pack.mcmeta"), "Effectification GUI mappings");

@@ -24,13 +24,30 @@ public record MappingFileResultPayload(String fileId, boolean delete, boolean ok
 /*public record MappingFileResultPayload(String fileId, boolean delete, boolean ok, String messageKey, String detail) {
 *///?}
 
+    /** Saved ({@code ok}); no detail. */
     public static final String SAVED = "effectification.gui.result.saved";
+    /** Deleted ({@code ok}); no detail. */
     public static final String DELETED = "effectification.gui.result.deleted";
+    /** Saved ({@code ok}), but the loader skips part of the file; the detail is the first problem. */
+    public static final String SAVED_WITH_WARNINGS = "effectification.gui.result.saved_with_warnings";
+    /** The player is not an operator (level 2). */
     public static final String NO_PERMISSION = "effectification.gui.result.no_permission";
+    /** The file name is not {@code namespace/name.json}. */
     public static final String INVALID_NAME = "effectification.gui.result.invalid_name";
+    /** Not JSON, nested too deeply, or not a JSON object. */
     public static final String INVALID_JSON = "effectification.gui.result.invalid_json";
+    /** Valid JSON whose mappings cannot be saved. Not sent yet: such problems only give {@link #SAVED_WITH_WARNINGS}. */
+    public static final String INVALID_CONTENT = "effectification.gui.result.invalid_content";
+    /** Writing failed, or another unexpected error while saving. */
     public static final String IO_ERROR = "effectification.gui.result.io_error";
+    /** Deleting failed. */
+    public static final String DELETE_ERROR = "effectification.gui.result.delete_error";
+    /** The file is larger than {@code MappingFileService.MAX_FILE_BYTES}. */
     public static final String TOO_LARGE = "effectification.gui.result.too_large";
+    /** The world datapack already holds {@code MappingFileService.MAX_FILES} files. */
+    public static final String TOO_MANY_FILES = "effectification.gui.result.too_many_files";
+    /** All files together would be larger than {@code MappingFileService.MAX_TOTAL_BYTES}. */
+    public static final String TOTAL_TOO_LARGE = "effectification.gui.result.total_too_large";
 
     private static final int MAX_ID = 256;
     private static final int MAX_KEY = 128;

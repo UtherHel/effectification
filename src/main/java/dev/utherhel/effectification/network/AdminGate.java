@@ -40,9 +40,9 @@ public final class AdminGate {
                 LAST_WARNING.clear();
             }
             LAST_WARNING.put(player.getUUID(), now);
-            EffectificationLogger.warn("Ignoring mapping editor request from "
-                + PayloadLimits.sanitize(player.getName().getString())
-                + ": operator permission level " + PERMISSION_LEVEL + " required");
+            String name = PayloadLimits.sanitize(player.getName().getString());
+            EffectificationLogger.warn("Editor: ignored a request from " + name + ": the editor needs operator level "
+                + PERMISSION_LEVEL + " (/op " + name + ")");
         }
         return false;
     }

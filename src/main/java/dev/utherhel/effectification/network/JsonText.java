@@ -60,15 +60,15 @@ public final class JsonText {
 
     /** Reads a text sent by the server (to the client). */
     public static String read(FriendlyByteBuf buf) {
-        return read(buf, MAX_COMPRESSED, MAX_INFLATED);
+        return read(buf, MAX_COMPRESSED, MAX_INFLATED, "mappings from the server");
     }
 
     /** Reads a text sent by a client (to the server), with the tighter limits of a client-to-server packet. */
     public static String readFromClient(FriendlyByteBuf buf) {
-        return read(buf, MAX_COMPRESSED_TO_SERVER + 1024, MAX_INFLATED_FROM_CLIENT);
+        return read(buf, MAX_COMPRESSED_TO_SERVER + 1024, MAX_INFLATED_FROM_CLIENT, "mapping file from the client");
     }
 
-    private static String read(FriendlyByteBuf buf, int maxCompressed, int maxInflated) {
+    private static String read(FriendlyByteBuf buf, int maxCompressed, int maxInflated, String what) {
         byte[] compressed = buf.readByteArray(maxCompressed);
         try (InputStream in = new InflaterInputStream(new ByteArrayInputStream(compressed))) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -77,13 +77,14 @@ public final class JsonText {
             for (int n; (n = in.read(chunk)) > 0; ) {
                 total += n;
                 if (total > maxInflated) {
-                    throw new IllegalArgumentException("mapping file larger than " + maxInflated + " bytes");
+                    throw new IllegalArgumentException("Effectification packet: " + what + " larger than "
+                        + maxInflated / 1024 + " KB");
                 }
                 out.write(chunk, 0, n);
             }
             return out.toString(StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new IllegalArgumentException("broken mapping file data: " + e.getMessage(), e);
+            throw new IllegalArgumentException("Effectification packet: broken " + what + ": " + e.getMessage(), e);
         }
     }
 }
