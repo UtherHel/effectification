@@ -81,7 +81,9 @@ public class MappingsScreen extends CompatScreen {
     /** Milliseconds a save, delete or file request waits for the server's answer. */
     private static final long RESPONSE_TIMEOUT_MS = 10_000L;
     /** Longest server-provided detail shown in a message. */
-    private static final int MAX_DETAIL = 120;
+    private static final int MAX_DETAIL = 300;
+    private static final String RESULT_PREFIX = "effectification.gui.result.";
+    private static final String SAVED_WITH_WARNINGS = RESULT_PREFIX + "saved_with_warnings";
 
     /** The root screen of the GUI while it (or one of its sub-screens) is open. */
     private static MappingsScreen active;
@@ -175,7 +177,7 @@ public class MappingsScreen extends CompatScreen {
     private Button createButton, editButton, deleteButton;
 
     private List<MappingFileEntry> files = List.of();
-    private Component status = Component.empty();
+    private final StatusText status = new StatusText();
     private int statusTimer;
 
     /** False until the server's first file list arrives. */
@@ -290,6 +292,7 @@ public class MappingsScreen extends CompatScreen {
         footer.addChild(bottom);
 
         layout.visitWidgets(this::addRenderableWidget);
+        addRenderableWidget(status.hoverArea(font));
         refreshPositions();
         refreshButtons();
 
@@ -465,12 +468,14 @@ public class MappingsScreen extends CompatScreen {
             setStatus(
                 Component.translatable(
                     "gui.effectification.mappings.status.parse_error",
-                    shorten(e.getMessage())
-                ).withStyle(ChatFormatting.RED)
+                    MappingFileNames.fileNameOf(fileName)
+                ).withStyle(ChatFormatting.RED),
+                null,
+                shorten(e.getMessage())
             );
             return;
         }
-        status = Component.empty();
+        status.clear();
         ClientScreens.open(
             new MappingEditorScreen(this, fileName, data.entries(), data.root(), mode)
         );
@@ -497,36 +502,40 @@ public class MappingsScreen extends CompatScreen {
         PendingOp op = pendingOp;
         if (op == null || op.delete() != delete || !op.fileId().equals(fileId)) return;
         pendingOp = null;
-        Component message;
-        if (ok) {
-            String name = MappingFileNames.fileNameOf(fileId);
-            message = (delete
-                ? Component.translatable("gui.effectification.mappings.status.deleted")
-                : Component.translatable(
-                    op.mode().isOverride()
-                        ? "gui.effectification.mappings.status.overridden"
-                        : "gui.effectification.mappings.status.saved",
-                    name
-                )
-            ).withStyle(ChatFormatting.GREEN);
-        } else {
-            message = resultMessage(messageKey, detail).withStyle(ChatFormatting.RED);
+        if (!ok) {
+            finishOp(op, false, resultMessage(messageKey).withStyle(ChatFormatting.RED), null, shorten(detail));
+            return;
         }
-        finishOp(op, ok, message);
+        Component done = (delete
+            ? Component.translatable("gui.effectification.mappings.status.deleted")
+            : Component.translatable(
+                op.mode().isOverride()
+                    ? "gui.effectification.mappings.status.overridden"
+                    : "gui.effectification.mappings.status.saved",
+                MappingFileNames.fileNameOf(fileId)
+            )
+        ).withStyle(ChatFormatting.GREEN);
+        if (!delete && SAVED_WITH_WARNINGS.equals(messageKey)) {
+            // saved, but the server warns about something: the warning is the line, the success heads its tooltip
+            finishOp(op, true, Component.translatable(SAVED_WITH_WARNINGS).withStyle(ChatFormatting.YELLOW),
+                done, shorten(detail));
+        } else {
+            finishOp(op, true, done, null, "");
+        }
     }
 
     /** Ends a save or delete: a saved editor closes, a failed one stays open with the message. */
-    private void finishOp(PendingOp op, boolean ok, Component message) {
+    private void finishOp(PendingOp op, boolean ok, Component message, Component tooltipHead, String detail) {
         Screen screen = current();
         if (!op.delete() && screen instanceof MappingEditorScreen editor && editor.isFor(op.fileId())) {
             if (ok) {
-                setStatus(message);
+                setStatus(message, tooltipHead, detail);
                 show(this);
             } else {
-                editor.showError(message);
+                editor.showError(message, detail);
             }
         } else {
-            setStatus(message);
+            setStatus(message, tooltipHead, detail);
         }
         if (fileList != null) refreshButtons();
         callbacks.requestFiles();
@@ -543,7 +552,7 @@ public class MappingsScreen extends CompatScreen {
         if (root.pendingOp != null && now - root.pendingOp.since() > RESPONSE_TIMEOUT_MS) {
             PendingOp op = root.pendingOp;
             root.pendingOp = null;
-            root.finishOp(op, false, noResponse);
+            root.finishOp(op, false, noResponse, null, "");
         }
         if (root.pendingFile != null && now - root.pendingFileSince > RESPONSE_TIMEOUT_MS) {
             root.pendingFile = null;
@@ -552,33 +561,28 @@ public class MappingsScreen extends CompatScreen {
         }
     }
 
-    /** A server message: only our own result keys are used, the detail is shortened. */
-    private static net.minecraft.network.chat.MutableComponent resultMessage(String key, String detail) {
-        String k = key != null && key.startsWith("effectification.gui.result.")
-            ? key
-            : "effectification.gui.result.io_error";
-        net.minecraft.network.chat.MutableComponent text = Component.translatable(k);
-        String extra = shorten(detail);
-        return extra.isEmpty() ? text : text.append(": " + extra);
+    /** A server message: only our own result keys that have a translation; anything else reads as a write error. */
+    private static net.minecraft.network.chat.MutableComponent resultMessage(String key) {
+        boolean known = key != null && key.startsWith(RESULT_PREFIX)
+            && net.minecraft.locale.Language.getInstance().has(key);
+        return Component.translatable(known ? key : RESULT_PREFIX + "io_error");
     }
 
     /** One line of at most MAX_DETAIL characters. */
     static String shorten(String text) {
         if (text == null) return "";
         String t = text.replaceAll("\\s+", " ").trim();
-        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 3) + "...";
-    }
-
-    /** The text cut to maxWidth pixels with "...", keeping its style. */
-    private Component fitWidth(Component text, int maxWidth) {
-        if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 1) + "…";
     }
 
     void setStatus(Component text) {
-        this.status = text;
-        this.statusTimer = 160;
+        setStatus(text, null, "");
+    }
+
+    // a detail (or another first line) goes into the tooltip of the status line; such a line stays longer
+    private void setStatus(Component text, Component tooltipHead, String detail) {
+        status.set(text, tooltipHead, detail);
+        this.statusTimer = detail.isEmpty() ? 160 : 400;
     }
 
     // ── Render ────────────────────────────────────────────────────────────
@@ -598,15 +602,12 @@ public class MappingsScreen extends CompatScreen {
             );
         }
 
-        if (statusTimer > 0 && !status.getString().isEmpty()) {
+        if (statusTimer > 0 && !status.isEmpty()) {
             // Between the title and the list, so it never covers the title.
-            context.centeredText(
-                font,
-                fitWidth(status, width - 20),
-                width / 2,
-                layout.getHeaderHeight() - 10,
-                0xFFFFFFFF
-            );
+            int y = layout.getHeaderHeight() - 10;
+            context.centeredText(font, status.line(font, width / 2, y, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else {
+            status.hide();
         }
     }
 
@@ -623,7 +624,8 @@ public class MappingsScreen extends CompatScreen {
     @Override
     public void tick() {
         super.tick();
-        if (statusTimer > 0) statusTimer--;
+        // the line does not fade while the mouse is reading its tooltip
+        if (statusTimer > 0 && !status.isHovered()) statusTimer--;
         checkTimeouts();
         if (deferredFile != null) {
             String file = deferredFile;
@@ -829,7 +831,9 @@ public class MappingsScreen extends Screen {
     /^* Milliseconds a save, delete or file request waits for the server's answer. ^/
     private static final long RESPONSE_TIMEOUT_MS = 10_000L;
     /^* Longest server-provided detail shown in a message. ^/
-    private static final int MAX_DETAIL = 120;
+    private static final int MAX_DETAIL = 300;
+    private static final String RESULT_PREFIX = "effectification.gui.result.";
+    private static final String SAVED_WITH_WARNINGS = RESULT_PREFIX + "saved_with_warnings";
 
     /^* The root screen of the GUI while it (or one of its sub-screens) is open. ^/
     private static MappingsScreen active;
@@ -923,7 +927,7 @@ public class MappingsScreen extends Screen {
     private Button refreshButton, doneButton;
 
     private List<MappingFileEntry> files = List.of();
-    private Component status = Component.empty();
+    private final StatusText status = new StatusText();
     private int statusTimer;
 
     /^* False until the server's first file list arrives. ^/
@@ -997,6 +1001,7 @@ public class MappingsScreen extends Screen {
         addRenderableWidget(deleteButton);
         addRenderableWidget(refreshButton);
         addRenderableWidget(doneButton);
+        addRenderableWidget(status.hoverArea(font));
 
         refreshPositions();
         refreshButtons();
@@ -1185,12 +1190,14 @@ public class MappingsScreen extends Screen {
             setStatus(
                 Component.translatable(
                     "gui.effectification.mappings.status.parse_error",
-                    shorten(e.getMessage())
-                ).withStyle(ChatFormatting.RED)
+                    MappingFileNames.fileNameOf(fileName)
+                ).withStyle(ChatFormatting.RED),
+                null,
+                shorten(e.getMessage())
             );
             return;
         }
-        status = Component.empty();
+        status.clear();
         minecraft.setScreen(
             new MappingEditorScreen(this, fileName, data.entries(), data.root(), mode)
         );
@@ -1217,36 +1224,40 @@ public class MappingsScreen extends Screen {
         PendingOp op = pendingOp;
         if (op == null || op.delete() != delete || !op.fileId().equals(fileId)) return;
         pendingOp = null;
-        Component message;
-        if (ok) {
-            String name = MappingFileNames.fileNameOf(fileId);
-            message = (delete
-                ? Component.translatable("gui.effectification.mappings.status.deleted")
-                : Component.translatable(
-                    op.mode().isOverride()
-                        ? "gui.effectification.mappings.status.overridden"
-                        : "gui.effectification.mappings.status.saved",
-                    name
-                )
-            ).withStyle(ChatFormatting.GREEN);
-        } else {
-            message = resultMessage(messageKey, detail).withStyle(ChatFormatting.RED);
+        if (!ok) {
+            finishOp(op, false, resultMessage(messageKey).withStyle(ChatFormatting.RED), null, shorten(detail));
+            return;
         }
-        finishOp(op, ok, message);
+        Component done = (delete
+            ? Component.translatable("gui.effectification.mappings.status.deleted")
+            : Component.translatable(
+                op.mode().isOverride()
+                    ? "gui.effectification.mappings.status.overridden"
+                    : "gui.effectification.mappings.status.saved",
+                MappingFileNames.fileNameOf(fileId)
+            )
+        ).withStyle(ChatFormatting.GREEN);
+        if (!delete && SAVED_WITH_WARNINGS.equals(messageKey)) {
+            // saved, but the server warns about something: the warning is the line, the success heads its tooltip
+            finishOp(op, true, Component.translatable(SAVED_WITH_WARNINGS).withStyle(ChatFormatting.YELLOW),
+                done, shorten(detail));
+        } else {
+            finishOp(op, true, done, null, "");
+        }
     }
 
     /^* Ends a save or delete: a saved editor closes, a failed one stays open with the message. ^/
-    private void finishOp(PendingOp op, boolean ok, Component message) {
+    private void finishOp(PendingOp op, boolean ok, Component message, Component tooltipHead, String detail) {
         Screen screen = current();
         if (!op.delete() && screen instanceof MappingEditorScreen editor && editor.isFor(op.fileId())) {
             if (ok) {
-                setStatus(message);
+                setStatus(message, tooltipHead, detail);
                 show(this);
             } else {
-                editor.showError(message);
+                editor.showError(message, detail);
             }
         } else {
-            setStatus(message);
+            setStatus(message, tooltipHead, detail);
         }
         if (fileList != null) refreshButtons();
         callbacks.requestFiles();
@@ -1263,7 +1274,7 @@ public class MappingsScreen extends Screen {
         if (root.pendingOp != null && now - root.pendingOp.since() > RESPONSE_TIMEOUT_MS) {
             PendingOp op = root.pendingOp;
             root.pendingOp = null;
-            root.finishOp(op, false, noResponse);
+            root.finishOp(op, false, noResponse, null, "");
         }
         if (root.pendingFile != null && now - root.pendingFileSince > RESPONSE_TIMEOUT_MS) {
             root.pendingFile = null;
@@ -1272,33 +1283,28 @@ public class MappingsScreen extends Screen {
         }
     }
 
-    /^* A server message: only our own result keys are used, the detail is shortened. ^/
-    private static net.minecraft.network.chat.MutableComponent resultMessage(String key, String detail) {
-        String k = key != null && key.startsWith("effectification.gui.result.")
-            ? key
-            : "effectification.gui.result.io_error";
-        net.minecraft.network.chat.MutableComponent text = Component.translatable(k);
-        String extra = shorten(detail);
-        return extra.isEmpty() ? text : text.append(": " + extra);
+    /^* A server message: only our own result keys that have a translation; anything else reads as a write error. ^/
+    private static net.minecraft.network.chat.MutableComponent resultMessage(String key) {
+        boolean known = key != null && key.startsWith(RESULT_PREFIX)
+            && net.minecraft.locale.Language.getInstance().has(key);
+        return Component.translatable(known ? key : RESULT_PREFIX + "io_error");
     }
 
     /^* One line of at most MAX_DETAIL characters. ^/
     static String shorten(String text) {
         if (text == null) return "";
         String t = text.replaceAll("\\s+", " ").trim();
-        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 3) + "...";
-    }
-
-    /^* The text cut to maxWidth pixels with "...", keeping its style. ^/
-    private Component fitWidth(Component text, int maxWidth) {
-        if (font.width(text) <= maxWidth) return text;
-        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
-        return Component.literal(cut + "...").withStyle(text.getStyle());
+        return t.length() <= MAX_DETAIL ? t : t.substring(0, MAX_DETAIL - 1) + "…";
     }
 
     void setStatus(Component text) {
-        this.status = text;
-        this.statusTimer = 160;
+        setStatus(text, null, "");
+    }
+
+    // a detail (or another first line) goes into the tooltip of the status line; such a line stays longer
+    private void setStatus(Component text, Component tooltipHead, String detail) {
+        status.set(text, tooltipHead, detail);
+        this.statusTimer = detail.isEmpty() ? 160 : 400;
     }
 
     // ── Render ────────────────────────────────────────────────────────────
@@ -1327,15 +1333,12 @@ public class MappingsScreen extends Screen {
             );
         }
 
-        if (statusTimer > 0 && !status.getString().isEmpty()) {
+        if (statusTimer > 0 && !status.isEmpty()) {
             // Between the title and the list, so it never covers the title.
-            context.drawCenteredString(
-                font,
-                fitWidth(status, width - 20),
-                width / 2,
-                HEADER_HEIGHT - 10,
-                0xFFFFFFFF
-            );
+            int y = HEADER_HEIGHT - 10;
+            context.drawCenteredString(font, status.line(font, width / 2, y, width - 20), width / 2, y, 0xFFFFFFFF);
+        } else {
+            status.hide();
         }
     }
 
@@ -1352,7 +1355,8 @@ public class MappingsScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
-        if (statusTimer > 0) statusTimer--;
+        // the line does not fade while the mouse is reading its tooltip
+        if (statusTimer > 0 && !status.isHovered()) statusTimer--;
         checkTimeouts();
         if (deferredFile != null) {
             String file = deferredFile;
