@@ -19,7 +19,7 @@ import net.minecraft.client.Minecraft;
  * dev/modtest/sync.py; edit the template.
  */
 public final class ClientSelfTest {
-    private static final boolean ON = SelfTest.OUT != null && SelfTest.SIDE.equals("client");
+    private static final boolean ON = SelfTest.OUT != null && SelfTest.SIDE.equals("client") && SelfTest.CONFIRMED;
     private static final boolean SERVER_MOD = !"false".equals(System.getProperty(SelfTest.ID + ".selftest.serverMod"));
     private static final String JOIN_TARGET = System.getProperty("modtest.join");
 
@@ -71,7 +71,7 @@ public final class ClientSelfTest {
                 } break;
                 case TITLE: {
                     if (script.tick(mc)) finish(mc);
-                    else if (ticks > SelfTest.LIMIT) fail(mc, "limit", "the title scenes did not finish within " + SelfTest.LIMIT / 20 + " s");
+                    else if (stateTicks > SelfTest.LIMIT) fail(mc, "limit", "the title scenes did not finish within " + SelfTest.LIMIT / 20 + " s");
                 } break;
                 case JOIN: {
                     if (mc.player == null || mc.level == null || !ClientCompat.inWorld(mc)) {
@@ -109,7 +109,7 @@ public final class ClientSelfTest {
                         } else {
                             finish(mc);
                         }
-                    } else if (ticks > SelfTest.LIMIT) {
+                    } else if (stateTicks > SelfTest.LIMIT) { // counted from the start of RUN, not from the game start
                         fail(mc, "limit", "the client scenes did not finish within " + SelfTest.LIMIT / 20 + " s");
                     }
                 } break;

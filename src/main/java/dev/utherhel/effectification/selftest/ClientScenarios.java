@@ -46,15 +46,25 @@ final class ClientScenarios {
                     return u != null && u.getMapping("minecraft:poison") != null ? null
                         : "the client has no mapping for minecraft:poison: the server's mappings did not reach it";
                 })
-                .run(mc -> dev.utherhel.effectification.client.gui.MappingsScreen.deliverOpen())
-                .waitTicks(40)
-                .check("editor_opens", mc -> ClientCompat.screen(mc)
+                // the way a player opens it: the command, the server's OpenGui packet, the screen
+                .run(mc -> mc.getConnection().sendCommand("effectification gui"))
+                .eventually("editor_opens", 20 * 10, mc -> ClientCompat.screen(mc)
                     instanceof dev.utherhel.effectification.client.gui.MappingsScreen ? null
-                    : "the mapping editor did not stay open: " + ClientCompat.screenName(mc))
+                    : "/effectification gui did not open the mapping editor: " + ClientCompat.screenName(mc))
                 .run(mc -> ClientCompat.setScreen(mc, null))
+                // the server's no_op scene: it deops the player, then Save and Delete must be ignored
+                .run(mc -> SelfTest.raise(SelfTest.EDITOR_DONE))
+                .until("the server to take operator rights", 20 * 60, mc -> SelfTest.flag(SelfTest.DEOPPED))
+                .run(mc -> {
+                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks.saveFile(
+                        "effectification/mt_noop.json", "{\"mappings\": []}");
+                    dev.utherhel.effectification.client.gui.MappingsScreen.callbacks.deleteFile("effectification/mt_keep.json");
+                })
+                .waitTicks(10)
+                .run(mc -> SelfTest.raise(SelfTest.NOOP_SENT))
                 .check("visual_only_renamed_on_client", mc -> {
+                    // no i.getEffect() first (see the server's visual_only_renamed)
                     MobEffectInstance i = mc.player.getEffect(MobEffects.FIRE_RESISTANCE);
-                    if (i != null) i.getEffect(); // the rename keys on the effect id that getEffect() caches
                     String want = TestCompat.effect(MobEffects.WATER_BREATHING).getDescriptionId();
                     return i != null && want.equals(i.getDescriptionId()) ? null
                         : "the client names fire_resistance " + (i == null ? null : i.getDescriptionId()) + ", expected "
