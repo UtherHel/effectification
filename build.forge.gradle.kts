@@ -151,6 +151,8 @@ publishMods {
     if (publishMr) modrinth {
         projectId = sc.properties["publish.modrinth_id"]
         accessToken = modrinthToken
+        // The project page shows README.md; sent only by a real upload, after the version is created
+        projectDescription = providers.fileContents(rootProject.layout.projectDirectory.file("README.md")).asText
         minecraftVersions.addAll(compatibleVersions)
     }
 
