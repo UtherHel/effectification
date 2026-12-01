@@ -18,6 +18,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -36,6 +37,12 @@ class MappingEditorScreen extends CompatScreen {
     private final String fileId;
     private final List<EditableMapping> entries;
     private final EditorMode mode;
+    /** The file's root object as read (unknown top-level keys are written back), or null. */
+    private final com.google.gson.JsonObject root;
+    /** The entries as last loaded: anything else is an unsaved change. */
+    private final String savedSnapshot;
+    /** Why the last save failed, shown under the title; empty when none. */
+    private Component error = Component.empty();
 
     private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(
         this,
@@ -44,11 +51,13 @@ class MappingEditorScreen extends CompatScreen {
     );
 
     private EntryListWidget entryList;
+    private Button saveButton;
 
     MappingEditorScreen(
         MappingsScreen parent,
         String fileId,
         List<EditableMapping> entries,
+        com.google.gson.JsonObject root,
         EditorMode mode
     ) {
         super(
@@ -63,11 +72,13 @@ class MappingEditorScreen extends CompatScreen {
         this.fileId = fileId;
         this.entries = new ArrayList<>(entries);
         this.mode = mode;
+        this.root = root;
+        this.savedSnapshot = EditableMapping.snapshotFile(this.entries);
     }
 
     @Override
     protected void init() {
-        layout.addTitleHeader(title, font);
+        layout.addTitleHeader(fitWidth(title, width - 20), font);
 
         entryList = layout.addToContents(new EntryListWidget());
 
@@ -90,7 +101,7 @@ class MappingEditorScreen extends CompatScreen {
 
         // Saving is available in both modes; for a read-only source it writes
         // an overriding copy into the world datapack rather than editing it.
-        Button saveButton = footer.addChild(
+        saveButton = footer.addChild(
             Button.builder(
                 Component.translatable(
                     mode.isOverride()
@@ -131,28 +142,116 @@ class MappingEditorScreen extends CompatScreen {
     }
 
     private void save() {
-        String json = EditableMapping.serializeFile(entries);
-        if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
-            // too big for one packet to the server: keep the editor open instead of losing the connection
-            if (minecraft != null && minecraft.player != null) {
-                //? if >=26.1 {
-                /*minecraft.player.sendSystemMessage(Component.translatable(
-                    "gui.effectification.mappings.too_large", entries.size()));
-                *///?} else {
-                minecraft.player.displayClientMessage(Component.translatable(
-                    "gui.effectification.mappings.too_large", entries.size()), false);
-                //?}
-            }
+        if (parent.isSaving(fileId)) return;
+        int incomplete = EditableMapping.countIncomplete(entries);
+        if (incomplete > 0) {
+            // incomplete mappings are not written: say so before they disappear
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_incomplete", incomplete),
+                Component.translatable("gui.effectification.mappings.confirm_incomplete.detail"),
+                this::saveChecked
+            );
             return;
         }
-        MappingsScreen.callbacks.saveFile(fileId, json);
-        parent.onSaved(MappingFileNames.fileNameOf(fileId), mode);
-        onClose();
+        saveChecked();
+    }
+
+    private void saveChecked() {
+        if (mode.isOverride() && EditableMapping.countIncomplete(entries) == entries.size()) {
+            // an empty override hides every mapping of the original file
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_empty_override"),
+                Component.translatable("gui.effectification.mappings.confirm_empty_override.detail"),
+                this::send
+            );
+            return;
+        }
+        send();
+    }
+
+    private void send() {
+        String json = EditableMapping.serializeFile(entries, root);
+        if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
+            // too big for one packet to the server: keep the editor open instead of losing the connection
+            showError(Component.translatable(
+                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED));
+            return;
+        }
+        // stays open until the server answers: MappingsScreen closes it on success
+        error = Component.empty();
+        parent.beginSave(fileId, json, mode);
+        refreshSaveButton();
+    }
+
+    boolean isFor(String id) {
+        return fileId.equals(id);
+    }
+
+    void showError(Component message) {
+        error = message;
+        refreshSaveButton();
+    }
+
+    private boolean isDirty() {
+        return !EditableMapping.snapshotFile(entries).equals(savedSnapshot);
+    }
+
+    private Component statusLine() {
+        return parent.isSaving(fileId)
+            ? Component.translatable("gui.effectification.mappings.status.saving")
+            : error;
+    }
+
+    private void refreshSaveButton() {
+        if (saveButton != null) saveButton.active = !parent.isSaving(fileId);
+    }
+
+    private void confirm(Component question, Component detail, Runnable onYes) {
+        show(new ConfirmScreen(yes -> {
+            show(this);
+            if (yes) onYes.run();
+        }, question, detail));
+    }
+
+    /** The text cut to maxWidth pixels with "...", keeping its style. */
+    private Component fitWidth(Component text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
+        return Component.literal(cut + "...").withStyle(text.getStyle());
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        MappingsScreen.checkTimeouts();
+        refreshSaveButton();
     }
 
     @Override
     public void onClose() {
-        ClientScreens.open(parent);
+        // while saving, wait for the answer (the wait times out on its own)
+        if (parent.isSaving(fileId)) return;
+        if (isDirty()) {
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_discard"),
+                Component.translatable("gui.effectification.mappings.confirm_discard.detail"),
+                () -> show(parent)
+            );
+            return;
+        }
+        show(parent);
+    }
+
+    private void show(Screen screen) {
+        ClientScreens.open(screen);
+    }
+
+    @Override
+    protected void renderOverlay(GuiGfx context, int mouseX, int mouseY, float delta) {
+        Component line = statusLine();
+        if (!line.getString().isEmpty()) {
+            context.centeredText(font, fitWidth(line, width - 20), width / 2, layout.getHeaderHeight() - 10, 0xFFFFFFFF);
+        }
     }
 
     @Override
@@ -239,7 +338,8 @@ class MappingEditorScreen extends CompatScreen {
             // Entry number badge
             context.text(
                 MappingEditorScreen.this.font,
-                Component.literal("#" + (index + 1)).withStyle(ChatFormatting.DARK_GRAY),
+                Component.literal("#" + (index + 1)).withStyle(
+                    entries.get(index).isComplete() ? ChatFormatting.DARK_GRAY : ChatFormatting.RED),
                 x + 2,
                 mid,
                 0xFFFFFFFF
@@ -284,7 +384,7 @@ class MappingEditorScreen extends CompatScreen {
 
     private void openEntry(int index) {
         ClientScreens.open(
-            new MappingEntryScreen(this, entries.get(index), true)
+            new MappingEntryScreen(this, entries.get(index))
         );
     }
 
@@ -305,6 +405,7 @@ import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -326,6 +427,12 @@ class MappingEditorScreen extends Screen {
     private final String fileId;
     private final List<EditableMapping> entries;
     private final EditorMode mode;
+    /^* The file's root object as read (unknown top-level keys are written back), or null. ^/
+    private final com.google.gson.JsonObject root;
+    /^* The entries as last loaded: anything else is an unsaved change. ^/
+    private final String savedSnapshot;
+    /^* Why the last save failed, shown under the title; empty when none. ^/
+    private Component error = Component.empty();
 
     private EntryListWidget entryList;
     private Button addButton, saveButton, backButton;
@@ -334,6 +441,7 @@ class MappingEditorScreen extends Screen {
         MappingsScreen parent,
         String fileId,
         List<EditableMapping> entries,
+        com.google.gson.JsonObject root,
         EditorMode mode
     ) {
         super(
@@ -348,6 +456,8 @@ class MappingEditorScreen extends Screen {
         this.fileId = fileId;
         this.entries = new ArrayList<>(entries);
         this.mode = mode;
+        this.root = root;
+        this.savedSnapshot = EditableMapping.snapshotFile(this.entries);
     }
 
     @Override
@@ -421,23 +531,108 @@ class MappingEditorScreen extends Screen {
     }
 
     private void save() {
-        String json = EditableMapping.serializeFile(entries);
-        if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
-            // too big for one packet to the server: keep the editor open instead of losing the connection
-            if (minecraft != null && minecraft.player != null) {
-                minecraft.player.displayClientMessage(Component.translatable(
-                    "gui.effectification.mappings.too_large", entries.size()), false);
-            }
+        if (parent.isSaving(fileId)) return;
+        int incomplete = EditableMapping.countIncomplete(entries);
+        if (incomplete > 0) {
+            // incomplete mappings are not written: say so before they disappear
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_incomplete", incomplete),
+                Component.translatable("gui.effectification.mappings.confirm_incomplete.detail"),
+                this::saveChecked
+            );
             return;
         }
-        MappingsScreen.callbacks.saveFile(fileId, json);
-        parent.onSaved(MappingFileNames.fileNameOf(fileId), mode);
-        onClose();
+        saveChecked();
+    }
+
+    private void saveChecked() {
+        if (mode.isOverride() && EditableMapping.countIncomplete(entries) == entries.size()) {
+            // an empty override hides every mapping of the original file
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_empty_override"),
+                Component.translatable("gui.effectification.mappings.confirm_empty_override.detail"),
+                this::send
+            );
+            return;
+        }
+        send();
+    }
+
+    private void send() {
+        String json = EditableMapping.serializeFile(entries, root);
+        if (!dev.utherhel.effectification.network.JsonText.fitsToServer(json)) {
+            // too big for one packet to the server: keep the editor open instead of losing the connection
+            showError(Component.translatable(
+                "gui.effectification.mappings.too_large", entries.size()).withStyle(ChatFormatting.RED));
+            return;
+        }
+        // stays open until the server answers: MappingsScreen closes it on success
+        error = Component.empty();
+        parent.beginSave(fileId, json, mode);
+        refreshSaveButton();
+    }
+
+    boolean isFor(String id) {
+        return fileId.equals(id);
+    }
+
+    void showError(Component message) {
+        error = message;
+        refreshSaveButton();
+    }
+
+    private boolean isDirty() {
+        return !EditableMapping.snapshotFile(entries).equals(savedSnapshot);
+    }
+
+    private Component statusLine() {
+        return parent.isSaving(fileId)
+            ? Component.translatable("gui.effectification.mappings.status.saving")
+            : error;
+    }
+
+    private void refreshSaveButton() {
+        if (saveButton != null) saveButton.active = !parent.isSaving(fileId);
+    }
+
+    private void confirm(Component question, Component detail, Runnable onYes) {
+        show(new ConfirmScreen(yes -> {
+            show(this);
+            if (yes) onYes.run();
+        }, question, detail));
+    }
+
+    /^* The text cut to maxWidth pixels with "...", keeping its style. ^/
+    private Component fitWidth(Component text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String cut = font.plainSubstrByWidth(text.getString(), Math.max(0, maxWidth - font.width("...")));
+        return Component.literal(cut + "...").withStyle(text.getStyle());
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        MappingsScreen.checkTimeouts();
+        refreshSaveButton();
     }
 
     @Override
     public void onClose() {
-        minecraft.setScreen(parent);
+        // while saving, wait for the answer (the wait times out on its own)
+        if (parent.isSaving(fileId)) return;
+        if (isDirty()) {
+            confirm(
+                Component.translatable("gui.effectification.mappings.confirm_discard"),
+                Component.translatable("gui.effectification.mappings.confirm_discard.detail"),
+                () -> show(parent)
+            );
+            return;
+        }
+        show(parent);
+    }
+
+    private void show(Screen screen) {
+        Minecraft.getInstance().setScreen(screen);
     }
 
     @Override
@@ -451,11 +646,16 @@ class MappingEditorScreen extends Screen {
 
         context.drawCenteredString(
             font,
-            title,
+            fitWidth(title, width - 20),
             width / 2,
             12,
             0xFFFFFF
         );
+
+        Component line = statusLine();
+        if (!line.getString().isEmpty()) {
+            context.drawCenteredString(font, fitWidth(line, width - 20), width / 2, HEADER_HEIGHT - 10, 0xFFFFFFFF);
+        }
     }
 
     // ── Entry list ────────────────────────────────────────────────────────
@@ -544,7 +744,8 @@ class MappingEditorScreen extends Screen {
             // Entry number badge
             context.drawString(
                 MappingEditorScreen.this.font,
-                Component.literal("#" + (index + 1)).withStyle(ChatFormatting.DARK_GRAY),
+                Component.literal("#" + (index + 1)).withStyle(
+                    entries.get(index).isComplete() ? ChatFormatting.DARK_GRAY : ChatFormatting.RED),
                 x + 2,
                 mid,
                 0xFFFFFFFF
@@ -589,7 +790,7 @@ class MappingEditorScreen extends Screen {
 
     private void openEntry(int index) {
         minecraft.setScreen(
-            new MappingEntryScreen(this, entries.get(index), true)
+            new MappingEntryScreen(this, entries.get(index))
         );
     }
 

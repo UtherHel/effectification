@@ -39,7 +39,7 @@ class EffectSearchScreen extends CompatScreen {
 
     private final Screen parent;
     private final Consumer<String> onSelect;
-    private final List<String> allEffects;
+    private final List<String> allEffects = new ArrayList<>();
 
     private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(
         this,
@@ -61,7 +61,7 @@ class EffectSearchScreen extends CompatScreen {
         );
         this.parent = parent;
         this.onSelect = onSelect;
-        this.allEffects = new ArrayList<>(effects);
+        this.allEffects.addAll(effects);
         this.allEffects.sort(Comparator.naturalOrder());
     }
 
@@ -69,7 +69,6 @@ class EffectSearchScreen extends CompatScreen {
 
     @Override
     protected void init() {
-        layout.addTitleHeader(title, font);
 
         searchField = new EditBox(
             font,
@@ -141,6 +140,14 @@ class EffectSearchScreen extends CompatScreen {
 
     // ── Selection ─────────────────────────────────────────────────────────
 
+    /** A fresh effect list from the server: refilters, keeping what the user typed. */
+    void setEffects(List<String> effects) {
+        allEffects.clear();
+        allEffects.addAll(effects);
+        allEffects.sort(Comparator.naturalOrder());
+        if (results != null && searchField != null) results.filter(searchField.getValue());
+    }
+
     private void confirmSelection() {
         ResultEntry entry = results.getSelected();
         if (entry == null) return;
@@ -170,6 +177,8 @@ class EffectSearchScreen extends CompatScreen {
 
     @Override
     protected void renderOverlay(GuiGfx ctx, int mouseX, int mouseY, float delta) {
+        // title above the search field (y 30..50), never under it
+        ctx.centeredText(font, title, width / 2, 12, 0xFFFFFFFF);
 
         if (allEffects.isEmpty()) {
             ctx.centeredText(
@@ -219,12 +228,12 @@ class EffectSearchScreen extends CompatScreen {
             clearEntries();
             setSelected(null);
 
-            String needle = query == null ? "" : query.trim().toLowerCase();
+            String needle = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
             List<String> prefix = new ArrayList<>();
             List<String> contains = new ArrayList<>();
 
             for (String id : allEffects) {
-                String lower = id.toLowerCase();
+                String lower = id.toLowerCase(java.util.Locale.ROOT);
                 if (needle.isEmpty() || lower.startsWith(needle)) {
                     prefix.add(id);
                 } else if (lower.contains(needle)) {
@@ -280,7 +289,7 @@ class EffectSearchScreen extends CompatScreen {
         ) {
             ctx.text(
                 font,
-                Component.literal(id),
+                Component.literal(font.plainSubstrByWidth(id, Math.max(0, entryWidth - 6))),
                 x + 3,
                 y + (entryHeight - 9) / 2,
                 hovered ? 0xFFFFFFA0 : 0xFFFFFFFF
@@ -328,7 +337,7 @@ class EffectSearchScreen extends Screen {
 
     private final Screen parent;
     private final Consumer<String> onSelect;
-    private final List<String> allEffects;
+    private final List<String> allEffects = new ArrayList<>();
 
     private EditBox searchField;
     private ResultList results;
@@ -345,7 +354,7 @@ class EffectSearchScreen extends Screen {
         );
         this.parent = parent;
         this.onSelect = onSelect;
-        this.allEffects = new ArrayList<>(effects);
+        this.allEffects.addAll(effects);
         this.allEffects.sort(Comparator.naturalOrder());
     }
 
@@ -426,6 +435,14 @@ class EffectSearchScreen extends Screen {
 
     // ── Selection ─────────────────────────────────────────────────────────
 
+    /^* A fresh effect list from the server: refilters, keeping what the user typed. ^/
+    void setEffects(List<String> effects) {
+        allEffects.clear();
+        allEffects.addAll(effects);
+        allEffects.sort(Comparator.naturalOrder());
+        if (results != null && searchField != null) results.filter(searchField.getValue());
+    }
+
     private void confirmSelection() {
         ResultEntry entry = results.getSelected();
         if (entry == null) return;
@@ -455,17 +472,10 @@ class EffectSearchScreen extends Screen {
 
     @Override
     public void render(GuiGraphics ctx, int mouseX, int mouseY, float delta) {
-        // The title is drawn below the search field, which sits in the header
-        // area on top of it (matching the reference draw order).
-        ctx.drawCenteredString(
-            font,
-            title,
-            width / 2,
-            25,
-            0xFFFFFF
-        );
-
         super.render(ctx, mouseX, mouseY, delta);
+
+        // title above the search field (y 30..50), never under it
+        ctx.drawCenteredString(font, title, width / 2, 12, 0xFFFFFF);
 
         if (allEffects.isEmpty()) {
             ctx.drawCenteredString(
@@ -525,12 +535,12 @@ class EffectSearchScreen extends Screen {
             clearEntries();
             setSelected(null);
 
-            String needle = query == null ? "" : query.trim().toLowerCase();
+            String needle = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
             List<String> prefix = new ArrayList<>();
             List<String> contains = new ArrayList<>();
 
             for (String id : allEffects) {
-                String lower = id.toLowerCase();
+                String lower = id.toLowerCase(java.util.Locale.ROOT);
                 if (needle.isEmpty() || lower.startsWith(needle)) {
                     prefix.add(id);
                 } else if (lower.contains(needle)) {
@@ -587,7 +597,7 @@ class EffectSearchScreen extends Screen {
         ) {
             ctx.drawString(
                 font,
-                Component.literal(id),
+                Component.literal(font.plainSubstrByWidth(id, Math.max(0, entryWidth - 6))),
                 x + 3,
                 y + (entryHeight - 9) / 2,
                 hovered ? 0xFFFFFFA0 : 0xFFFFFFFF

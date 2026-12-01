@@ -42,11 +42,14 @@ public final class EffectificationClientGuiSetup {
         // the server's mappings stop applying when the client leaves the server
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             (net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->
-                dev.utherhel.effectification.data.MappingSync.clear()
+            {
+                dev.utherhel.effectification.data.MappingSync.clear();
+                MappingsScreen.clearClientState();
+            }
         );
         event.enqueueWork(() -> {
             // ── Set screen callbacks ────────────────────────────────────
-            MappingsScreen.callbacks = new MappingsScreen.Callbacks() {
+            MappingsScreen.setCallbacks(new MappingsScreen.Callbacks() {
                 @Override
                 public void requestFiles() {
                     sendToServer(
@@ -81,7 +84,7 @@ public final class EffectificationClientGuiSetup {
                         new RequestEffectsListPayload()
                     );
                 }
-            };
+            });
 
             // ── OpenGuiPayload → open the mappings screen ──────────────
             EffectificationPayloadHandler.onOpenGui = payload -> {
